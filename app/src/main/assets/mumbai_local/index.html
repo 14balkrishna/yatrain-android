@@ -144,8 +144,6 @@ button,input{font:inherit;color:inherit}
   <div class="ticks"><span>0 · TRACK</span><span>20</span><span>40</span><span>60</span><span>80</span><span>100 · NETWORK</span></div>
 </div>
 
-<!-- RailRadar API key lives in code: railradar-config.js sets window.YATRAIN_RAILRADAR_KEY. Not used inside the Yatrain app (the key stays in native code there). -->
-<script src="railradar-config.js"></script>
 <script>
 (function(){
 'use strict';
@@ -1040,20 +1038,18 @@ const IST = {
 };
 const hm = s => { if (!s) return null; const [h,m] = String(s).split(':').map(Number); return isFinite(h) && isFinite(m) ? h*60 + m : null; };
 const fmtHM = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
-try{ localStorage.removeItem('yt-rr-key'); }catch{}          // older versions stored a pasted key; no longer used
 const RR = {
   base: 'https://api.railradar.in',
   perMin: clamp(+new URLSearchParams(location.search).get('rrpm') || 12, 1, 25),
   started: Date.now(), spent: [], remainingMin: null, remainingMonth: null, lastError: '', ok: null,
   cache: new Map(), pending: new Map(), cbs: new Map(), seq: 0, used: 0,
-  key(){ return this.clean(window.YATRAIN_RAILRADAR_KEY || ''); },
+  key(){ return this.clean(store.get('yt-rr-key', '')); },        // browser only: entered on the map; the app uses its native RAILRADAR_KEY
   mask(k){ return k.length <= 10 ? `${k.length} characters` : `${k.slice(0,5)}…${k.slice(-3)}, ${k.length} characters`; },
-  keyProblem(){                                                  // explain a 401 for the key in railradar-config.js
-    const raw = String(window.YATRAIN_RAILRADAR_KEY || ''), k = this.key();
-    if (/PASTE_YOUR_RAILRADAR_KEY_HERE/i.test(raw)) return 'railradar-config.js still has the placeholder: replace PASTE_YOUR_RAILRADAR_KEY_HERE with your RailRadar key';
-    if (/[^\x21-\x7e]/.test(k)) return `The key in railradar-config.js contains unusual characters (${this.mask(k)}). Paste it again as plain text`;
-    if (!/^rg_/i.test(k)) return `The key in railradar-config.js (${this.mask(k)}) doesn't start with "rg_", so it isn't a key for api.railradar.in. The RAILRADAR_KEY in Yatrain's secrets.properties was for the old railradar.trainman.in service and won't work here`;
-    return `RailRadar rejected the key in railradar-config.js (${this.mask(k)}, 401). Check it matches your RailRadar dashboard, isn't cut off, and hasn't been regenerated`;
+  keyProblem(){                                                  // explain a 401 for the key entered on the map
+    const k = this.key();
+    if (/[^\x21-\x7e]/.test(k)) return `The key entered contains unusual characters (${this.mask(k)}). Paste it again as plain text`;
+    if (!/^rg_/i.test(k)) return `The key entered (${this.mask(k)}) doesn't start with "rg_", so it isn't a key for api.railradar.in. The RAILRADAR_KEY in Yatrain's secrets.properties was for the old railradar.trainman.in service and won't work here`;
+    return `RailRadar rejected the key entered (${this.mask(k)}, 401). Check it matches your RailRadar dashboard, isn't cut off, and hasn't been regenerated`;
   },
   clean(k){ return String(k || '').replace(/^\s*(authorization|x-api-key)\s*:\s*/i, '').replace(/^\s*bearer\s+/i, '').replace(/["'`\s]/g, ''); },
   budgetLeft(){
@@ -1075,9 +1071,9 @@ const RR = {
       let j = null; try{ j = JSON.parse(body); }catch{}
       if (status === 0) throw new Error(this.lastError = 'RailRadar unreachable (network)');
       if (status === 401 || status === 403){ this.ok = false; this.authStatus = status;
-        const where = NATIVE ? "the app's RAILRADAR_KEY (secrets.properties)" : 'the key in railradar-config.js';
+        const where = NATIVE ? "the app's RAILRADAR_KEY (secrets.properties)" : 'the key entered on the map';
         this.lastError = status === 403 ? `RailRadar says the plan for ${where} is inactive or the key was revoked (403)`
-          : (!NATIVE && !this.key()) ? 'No RailRadar API key in railradar-config.js (put it next to index.html)'
+          : (!NATIVE && !this.key()) ? 'Enter your RailRadar API key to see live trains'
           : NATIVE ? `RailRadar rejected ${where} (401). Use the key from your RailRadar dashboard for api.railradar.in.`
           : this.keyProblem();
         throw new Error(this.lastError); }
@@ -1118,6 +1114,7 @@ const Live = {
   },
   interval(t){ const w = this.weight(t); return w >= 6 ? this.POS_SEL : w >= 3 ? this.POS_VIS : this.POS_BG; },
   tick(){
+    if (!NATIVE && !RR.key()){ if (RR.ok !== false){ RR.ok = false; RR.lastError = 'Enter your RailRadar API key to see live trains'; liveChanged(); } return; }
     if (document.hidden || !navigator.onLine || RR.ok === false) return;
     const now = Date.now(), jobs = [];
     const late = due => 1 + Math.max(0, now - due)/60e3;            // minutes overdue
@@ -1241,7 +1238,7 @@ function liveChanged(){
       (RR.ok === false ? RR.lastError : `RailRadar live GPS: ${s.gps} trains` + (s.noGps ? ` (+${s.noGps} without GPS${showNoGps ? '' : ', hidden'})` : '') + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
     Y.refreshStatus();
     const ban = $('banner');                       // make a key problem impossible to miss
-    if (RR.ok === false){ ban.textContent = '⚠ ' + RR.lastError; ban.style.display = 'block'; ban.style.cursor = ''; ban.onclick = null; }
+    if (RR.ok === false){ ban.textContent = '⚠ ' + RR.lastError + (NATIVE ? '' : ' (tap here)'); ban.style.display = 'block'; ban.style.cursor = NATIVE ? '' : 'pointer'; ban.onclick = NATIVE ? null : () => Views.tracknum(); }
     else if (ban.textContent.startsWith('⚠')){ ban.style.display = 'none'; ban.textContent = ''; }
     if (Sheet.mode === 'tracknum') Views.tracknum(null, true);
   }, 300);
@@ -1769,12 +1766,19 @@ const Views = {
     const rows = [...Live.watch].map(n => { const t = Live.trains.get(n) || {}, tr = Y.trains.get(n), on = tr && tr.state !== 'unmatched' && t.onMap;
       return `<li style="--c:var(--accent)"><i></i><span><b>${esc(n)}</b> ${on ? '<span class="tag live">ON MAP</span>' : t.err ? `<br><small class="err">${esc(t.err)}</small>` : '<small>checking…</small>'}${t.name ? `<br><small>${esc(t.name)}</small>` : ''}</span>
       <span>${on ? `<button class="btn" data-act="tracknum-view" data-num="${esc(n)}">View</button>` : ''} <button class="btn" data-act="tracknum-stop" data-num="${esc(n)}">Stop</button></span></li>`; }).join('');
-    const keyBox = RR.ok === false ? `<p class="err">${esc(RR.lastError)}</p>` : '';
+    const needKey = !NATIVE && (!RR.key() || RR.ok === false);
+    const keyBox = NATIVE ? (RR.ok === false ? `<p class="err">${esc(RR.lastError)}</p>` : '') :
+      `<details class="note" ${needKey || RR.keyTest ? 'open' : ''}><summary><b>RailRadar API key</b> ${RR.ok === true ? '<span class="tag live">WORKING</span>' : RR.key() ? (RR.ok === false ? '<span class="tag unmatched">REJECTED</span>' : '') : '<span class="tag unmatched">NOT SET</span>'}</summary>
+      ${RR.ok === false && RR.key() ? `<p class="err">${esc(RR.lastError)}</p>` : ''}
+      <div class="field" style="margin-top:6px"><label for="rrKey">Key</label><input id="rrKey" type="password" placeholder="rg_…" autocomplete="off" spellcheck="false" value="${esc(RR.key())}"><button class="iconbtn" data-act="rrkey-save" aria-label="Save and test key">✓</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0"><button class="btn primary" data-act="rrkey-save">Save &amp; test</button>${RR.key() ? '<button class="btn" data-act="rrkey-clear">Remove key</button>' : ''}</div>
+      <div id="rrKeyResult">${RR.keyTest || ''}</div>
+      <small>Paste only the key (usually starts with <code>rg_</code>); "Bearer", quotes and spaces are removed. Saved in this browser only. In the Yatrain app the key comes from code instead.</small></details>`;
     const per = {}; for (const t of Y.trains.values()) if (t.provider === 'RailRadar' && t.route && t.state !== 'unmatched'){ const g = GROUP[t.route.line]; per[g] = per[g] || {gps:0, no:0}; HK.isGps(t) ? per[g].gps++ : per[g].no++; }
     const perLine = Object.keys(GCOL).map(g => `<span class="pill" style="background:${GCOL[g]};color:#fff">${g} ${(per[g] || {}).gps || 0}${(per[g] || {}).no ? ` <small>(+${per[g].no} no GPS)</small>` : ''}</span>`).join('');
-    const html = keyBox + `<p class="note">Live GPS trains per line: ${perLine}</p><p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains RailRadar has no GPS for (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} RailRadar station boards. RailRadar only has GPS when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
+    const html = (needKey ? keyBox : '') + `<p class="note">Live GPS trains per line: ${perLine}</p><p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains RailRadar has no GPS for (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} RailRadar station boards. RailRadar only has GPS when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
       <div class="field"><label for="trackNoIn">Train no.</label><input id="trackNoIn" inputmode="numeric" placeholder="e.g. 95220" autocomplete="off"><button class="iconbtn" data-act="tracknum-go" aria-label="Track">→</button></div>
-      <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>`;
+      <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>${needKey ? '' : keyBox}`;
     Sheet.open('tracknum', '🚆 Live trains', html, null, keep ? null : false);
     const inp = $('trackNoIn'); if (inp && typed) inp.value = typed; if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') $('sheetBody').querySelector('[data-act="tracknum-go"]').click(); });
   },
@@ -1897,6 +1901,17 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'tracknum-go'){ const v = ($('trackNoIn').value || '').trim(); if (!Live.track(v)) b.closest('.sheet-body').insertAdjacentHTML('afterbegin', '<p class="err">Enter a valid train number.</p>'); else { $('trackNoIn').value = ''; Views.tracknum(null, true); } }
   else if (act === 'tracknum-stop'){ Live.untrack(b.dataset.num); Views.tracknum(null, true); }
   else if (act === 'tracknum-view'){ if (Y.trains.get(b.dataset.num)) Y.selectTrain(b.dataset.num); }
+  else if (act === 'rrkey-save'){
+    const v = RR.clean($('rrKey').value); if (!v){ RR.keyTest = '<p class="err">Paste your key first.</p>'; Views.tracknum(null, true); return; }
+    store.set('yt-rr-key', v); RR.ok = null; RR.lastError = ''; RR.keyTest = '<small>Testing with RailRadar…</small>'; Views.tracknum(null, true);
+    RR.cache.delete('/v1/lookup/search/stations?q=Thane&limit=1');
+    try{ await RR.get('/v1/lookup/search/stations?q=Thane&limit=1', {force:true});
+      RR.keyTest = `<p style="color:var(--accent)"><b>✓ Key works.</b>${RR.remainingMonth != null ? ` ${RR.remainingMonth.toLocaleString()} requests left this month.` : ''} Loading live trains…</p>`;
+      Live.boards.forEach(x => x.due = 0); Live.tick();
+    }catch(err){ RR.keyTest = `<p class="err"><b>✗ ${esc(err.message)}</b></p>`; }
+    liveChanged(); Views.tracknum(null, true);
+  }
+  else if (act === 'rrkey-clear'){ store.set('yt-rr-key', ''); RR.ok = null; RR.keyTest = ''; Views.tracknum(null, true); }
   else if (act === 'copy'){ try{ await navigator.clipboard.writeText(b.dataset.text); b.textContent = 'Copied ✓'; }catch{ b.textContent = 'Copy failed'; } }
   else if (act === 'lead'){ Sheet.ctx.lead = +b.dataset.m; Views.alert(Sheet.ctx, true); }
   else if (act === 'alert-train'){ Views.alert({dest: Journey.to, train: num}); }
@@ -1967,6 +1982,7 @@ Alerts.tick();
 { const b = document.createElement('button'); b.className = 'btn ctl'; b.id = 'btnTrackNo'; b.title = 'Live trains'; b.setAttribute('aria-label','Live trains and track a train by number'); b.textContent = '🚆';
   b.onclick = () => Views.tracknum(); $('mapCtrls').insertBefore(b, $('btnFit')); }
 Live.tick(); liveChanged();
+if (!NATIVE && !RR.key()) setTimeout(() => { if (!Sheet.mode) Views.tracknum(); }, 600);   // first use: open the key box
 Object.assign(window.Yatrain, {
   __onNativeLocation(lat, lon, acc, err){ if (You.watching){ if (err) You.onErr(err); else You.onFix(lat, lon, acc); } const p = LocationService.pending; if (!p) return; LocationService.pending = null; if (err) p.rej(new Error(err)); else p.res({coords:{latitude:lat, longitude:lon, accuracy:acc}}); },
   __notifPermission(granted){ if (Alerts.a){ Alerts.a.notif = granted ? 'granted' : 'denied'; Alerts.save(); } },
