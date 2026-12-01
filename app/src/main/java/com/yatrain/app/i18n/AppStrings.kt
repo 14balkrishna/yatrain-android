@@ -9,6 +9,7 @@ data class AppStrings(
     // ── Navigation tabs ───────────────────────────────────────────────────
     val tabStation: String,
     val tabTrack: String,
+    val tabLocal: String,
     val tabSleep: String,
     val tabYou: String,
 

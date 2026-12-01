@@ -39,7 +39,7 @@ fun stringsForCode(code: String): AppStrings = when (code) {
 // ─────────────────────────────────────────────────────────────────────────────
 val EnglishStrings = AppStrings(
     langCode = "en",
-    tabStation = "Station", tabTrack = "Track", tabSleep = "Sleep", tabYou = "You",
+    tabStation = "Station", tabTrack = "Track", tabLocal = "Local", tabSleep = "Sleep", tabYou = "You",
     findTrain = "Find Train  →", searchHint = "Train number (e.g. 12951) or 10-digit PNR",
     viewAll = "View all →", cancel = "Cancel",
     homeEyebrow = "WHERE TO TODAY?", homeTitle = "Train Travel,", homeAccent = "Reimagined.",
@@ -164,7 +164,7 @@ val EnglishStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val HindiStrings = AppStrings(
     langCode = "hi",
-    tabStation = "स्टेशन", tabTrack = "ट्रैक", tabSleep = "नींद", tabYou = "आप",
+    tabStation = "स्टेशन", tabTrack = "ट्रैक", tabLocal = "लोकल", tabSleep = "नींद", tabYou = "आप",
     findTrain = "ट्रेन खोजें →", searchHint = "PNR, ट्रेन नंबर या टिकट नंबर...",
     viewAll = "सभी देखें →", cancel = "रद्द करें",
     homeEyebrow = "आज कहाँ जाना है?", homeTitle = "रेल सफ़र का", homeAccent = "नया अंदाज़।",
@@ -289,7 +289,7 @@ val HindiStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val MarathiStrings = AppStrings(
     langCode = "mr",
-    tabStation = "स्थानक", tabTrack = "मार्ग", tabSleep = "झोप", tabYou = "तुम्ही",
+    tabStation = "स्थानक", tabTrack = "मार्ग", tabLocal = "लोकल", tabSleep = "झोप", tabYou = "तुम्ही",
     findTrain = "ट्रेन शोधा →", searchHint = "PNR, ट्रेन नंबर किंवा तिकीट नंबर...",
     viewAll = "सर्व पहा →", cancel = "रद्द करा",
     homeEyebrow = "आज कुठे जायचे?", homeTitle = "रेल्वे प्रवासाचा", homeAccent = "नवा अनुभव.",
@@ -414,7 +414,7 @@ val MarathiStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val GujaratiStrings = AppStrings(
     langCode = "gu",
-    tabStation = "સ્ટેશન", tabTrack = "ટ્રૅક", tabSleep = "ઊંઘ", tabYou = "તમે",
+    tabStation = "સ્ટેશન", tabTrack = "ટ્રૅક", tabLocal = "લોકલ", tabSleep = "ઊંઘ", tabYou = "તમે",
     findTrain = "ટ્રેન શોધો →", searchHint = "PNR, ટ્રેન નંબર અથવા ટિકિટ નંબર...",
     viewAll = "બધું જુઓ →", cancel = "રદ કરો",
     homeEyebrow = "આજ ક્યાં જવું?", homeTitle = "રેલવે મુસાફરીનો", homeAccent = "નવો અનુભવ.",
@@ -539,7 +539,7 @@ val GujaratiStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val TamilStrings = AppStrings(
     langCode = "ta",
-    tabStation = "நிலையம்", tabTrack = "தடம்", tabSleep = "தூக்கம்", tabYou = "நீங்கள்",
+    tabStation = "நிலையம்", tabTrack = "தடம்", tabLocal = "லோக்கல்", tabSleep = "தூக்கம்", tabYou = "நீங்கள்",
     findTrain = "ரயில் கண்டுபிடி →", searchHint = "PNR, ரயில் எண் அல்லது டிக்கெட் எண்...",
     viewAll = "அனைத்தும் காண →", cancel = "ரத்து செய்",
     homeEyebrow = "இன்று எங்கே?", homeTitle = "ரயில் பயணத்தின்", homeAccent = "புதிய அனுபவம்.",
@@ -664,7 +664,7 @@ val TamilStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val TeluguStrings = AppStrings(
     langCode = "te",
-    tabStation = "స్టేషన్", tabTrack = "ట్రాక్", tabSleep = "నిద్ర", tabYou = "మీరు",
+    tabStation = "స్టేషన్", tabTrack = "ట్రాక్", tabLocal = "లోకల్", tabSleep = "నిద్ర", tabYou = "మీరు",
     findTrain = "రైలు కనుగొనండి →", searchHint = "PNR, రైలు నంబర్ లేదా టికెట్ నంబర్...",
     viewAll = "అన్నీ చూడండి →", cancel = "రద్దు",
     homeEyebrow = "ఈరోజు ఎక్కడికి?", homeTitle = "రైలు ప్రయాణానికి", homeAccent = "కొత్త అనుభూతి.",
@@ -789,7 +789,7 @@ val TeluguStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val KannadaStrings = AppStrings(
     langCode = "kn",
-    tabStation = "ನಿಲ್ದಾಣ", tabTrack = "ಟ್ರ್ಯಾಕ್", tabSleep = "ನಿದ್ದೆ", tabYou = "ನೀವು",
+    tabStation = "ನಿಲ್ದಾಣ", tabTrack = "ಟ್ರ್ಯಾಕ್", tabLocal = "ಲೋಕಲ್", tabSleep = "ನಿದ್ದೆ", tabYou = "ನೀವು",
     findTrain = "ರೈಲು ಹುಡುಕಿ →", searchHint = "PNR, ರೈಲು ಸಂಖ್ಯೆ ಅಥವಾ ಟಿಕೆಟ್ ಸಂಖ್ಯೆ...",
     viewAll = "ಎಲ್ಲ ನೋಡಿ →", cancel = "ರದ್ದು",
     homeEyebrow = "ಇಂದು ಎಲ್ಲಿಗೆ?", homeTitle = "ರೈಲು ಪ್ರಯಾಣಕ್ಕೆ", homeAccent = "ಹೊಸ ಅನುಭವ.",

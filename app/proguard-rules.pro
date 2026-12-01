@@ -65,3 +65,8 @@
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.ads.** { *; }
 -dontwarn com.google.android.gms.ads.**
+
+# Mumbai local map: methods called from assets/mumbai_local/index.html via window.YatrainAndroid
+-keepclassmembers class com.yatrain.app.ui.screens.local.LocalMapBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

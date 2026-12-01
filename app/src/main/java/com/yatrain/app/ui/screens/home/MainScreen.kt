@@ -37,6 +37,7 @@ import com.yatrain.app.ui.screens.search.SearchViewModel
 import com.yatrain.app.ui.screens.track.LiveTrainEntry
 import com.yatrain.app.ui.screens.track.TrackScreen
 import com.yatrain.app.ui.screens.track.TrackViewModel
+import com.yatrain.app.ui.screens.local.LocalMapScreen
 import com.yatrain.app.ui.theme.AppBackground
 
 enum class YatrainTab(
@@ -45,6 +46,7 @@ enum class YatrainTab(
 ) {
     STATION(Icons.Outlined.DirectionsRailway, Icons.Filled.DirectionsRailway),
     TRACK(  Icons.Outlined.Map,               Icons.Filled.Map),
+    LOCAL(  Icons.Outlined.Tram,              Icons.Filled.Tram),
     SLEEP(  Icons.Outlined.Notifications,     Icons.Filled.Notifications),
     YOU(    Icons.Outlined.AccountCircle,     Icons.Filled.AccountCircle),
 }
@@ -52,6 +54,11 @@ enum class YatrainTab(
 @Composable
 fun MainScreen() {
     var selectedTab  by remember { mutableStateOf(YatrainTab.STATION) }
+    // Arrival-alarm notifications open straight into the Mumbai local map
+    val hostActivity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (hostActivity?.intent?.getStringExtra(com.yatrain.app.services.local.LocalArrivalAlarms.EXTRA_OPEN_TAB) == "LOCAL") selectedTab = YatrainTab.LOCAL
+    }
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tabBarHeight  = 80.dp + navBarPadding + 16.dp
 
@@ -109,6 +116,7 @@ fun MainScreen() {
                     onViewAll         = navigateToTrackList
                 )
                 YatrainTab.TRACK   -> TrackScreen(viewModel = trackViewModel)
+                YatrainTab.LOCAL   -> LocalMapScreen()
                 YatrainTab.SLEEP   -> AlertsScreen(
                     onTrackTrain = { number -> navigateToTrack(number, null) },
                     onSearchPnr  = { pnr -> navigateToSearchWithPnr(pnr) }
@@ -174,6 +182,7 @@ private fun RowScope.TabItem(
     val label = when (tab) {
         YatrainTab.STATION -> strings.tabStation
         YatrainTab.TRACK   -> strings.tabTrack
+        YatrainTab.LOCAL   -> strings.tabLocal
         YatrainTab.SLEEP   -> strings.tabSleep
         YatrainTab.YOU     -> strings.tabYou
     }
