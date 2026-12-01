@@ -675,7 +675,7 @@ const trnNodes = new Map();
 function renderTrains(){
   gTrn.style.display = layerOn.trains ? '' : 'none';
   const now = performance.now(), u = kToU(cam.k), s = S();
-  const sc = clamp(Math.sqrt(S0/0.75)*Math.pow(cam.k,0.2), 0.8, 1.9);
+  const sc = clamp(Math.sqrt(S0/0.75)*Math.pow(cam.k,0.2)*(cam.k < 1.4 ? 0.72 : 1), 0.55, 1.9);   // smaller at network zoom
   const crowd = new Map();
   for (const t of trains.values()){
     let node = trnNodes.get(t.num);
@@ -1200,8 +1200,18 @@ function liveToFix(x, t){
   const i = route.findIndex(s => s.sequence === cl.sequence);
   let nextId = null, segKm = null;
   if (i >= 0) for (let k = i + 1; k < route.length; k++){ const id = idOf(route[k].stationCode); if (id){ nextId = id; segKm = route[k].distance - route[i].distance; break; } }
-  let progress = 0;
-  if (cl.status !== 'at-station' && nextId) progress = cl.segmentProgress != null ? cl.segmentProgress : (segKm > 0 ? (cl.distanceFromLastStationKm || 0) / segKm : 0);
+  let progress = 0, placedBy = 'station';
+  if (cl.status !== 'at-station' && nextId){
+    progress = cl.segmentProgress != null ? cl.segmentProgress : (segKm > 0 ? (cl.distanceFromLastStationKm || 0) / segKm : 0);
+    // Prefer the train's actual GPS coordinates: project them onto the track between the two stations
+    const co = cl.coordinates, g = Y.getGeo() || {}, A = g[curId], B = g[nextId];
+    if (co && isFinite(co.lat) && isFinite(co.lng) && A && B){
+      const [ax, ay] = Y.gxyOf(A[0], A[1]), [bx, by] = Y.gxyOf(B[0], B[1]), [px, py] = Y.gxyOf(co.lng, co.lat);
+      const dx = bx - ax, dy = by - ay, L2 = dx*dx + dy*dy;
+      if (L2 > 0){ const tt = ((px - ax)*dx + (py - ay)*dy)/L2, off = Math.hypot(px - ax - tt*dx, py - ay - tt*dy);
+        if (tt > -0.05 && tt < 1.05 && off < 1500){ progress = tt; placedBy = 'gps'; } }
+    }
+  }
   // which map line: the route sharing the most consecutive station pairs with this train's route
   const ids = route.map(s => idOf(s.stationCode)).filter(Boolean);
   let best = null;
@@ -1227,7 +1237,7 @@ function liveToFix(x, t){
     progress:clamp(progress, 0, 0.98), line:best && best.c ? best.r.line : null, track,
     timestamp:x.lastUpdatedAt || Date.now(), tsSource:x.lastUpdatedAt ? 'source' : 'fetch', speed:cl.speedKmh,
     delayMinutes:x.delayMinutes, destination:x.train && x.train.destination && x.train.destination.name, provider:'RailRadar',
-    sched, motion, trackingMode:x.trackingMode || '', platform:nh && nh.platform ? `${nh.platform} at ${ST[idOf(nh.stationCode)] ? ST[idOf(nh.stationCode)].name : nh.stationName}` : '', ac:/\bAC\b/i.test(ttype)};
+    sched, motion, placedBy, trackingMode:x.trackingMode || '', platform:nh && nh.platform ? `${nh.platform} at ${ST[idOf(nh.stationCode)] ? ST[idOf(nh.stationCode)].name : nh.stationName}` : '', ac:/\bAC\b/i.test(ttype)};
 }
 let liveTimer = 0;
 function liveChanged(){
@@ -1516,11 +1526,11 @@ const Tracking = {
     return r ? {sec:Math.max(0, delta/r - age), basis:'observed movement', stops:Math.ceil(delta-0.03)} : {sec:Math.max(0, delta*CFG.STOP_MIN*60 - age), basis:`~${CFG.STOP_MIN} min per stop`, stops:Math.ceil(delta-0.03)};
   },
   status(t){
-    const r = t.route, ids = r.ids, pos = t.rrTo, at = Math.abs(pos - Math.round(pos)) < 0.03 ? Math.round(pos) : null;
+    const r = t.route, ids = r.ids, moving = t.projected > 1, pos = moving ? t.rr : t.rrTo, at = !moving && Math.abs(pos - Math.round(pos)) < 0.03 ? Math.round(pos) : null;
     let nextIdx = null; if (t.dir) nextIdx = t.dir === 'down' ? (at!=null ? at+1 : Math.ceil(pos)) : (at!=null ? at-1 : Math.floor(pos));
     if (nextIdx != null && (nextIdx < 0 || nextIdx >= ids.length)) nextIdx = null;
     const i = clamp(Math.floor(pos), 0, ids.length-2);
-    const current = at != null ? 'At ' + ST[ids[at]].name : 'Between ' + (t.dir==='up' ? ST[ids[i+1]].name+' and '+ST[ids[i]].name : ST[ids[i]].name+' and '+ST[ids[i+1]].name);
+    const current = at != null ? 'At ' + ST[ids[at]].name : 'Between ' + (t.dir==='up' ? ST[ids[i+1]].name+' and '+ST[ids[i]].name : ST[ids[i]].name+' and '+ST[ids[i+1]].name) + (moving ? ' (moving)' : '');
     return {line:LINES[r.line].name, color:LINES[r.line].color, dir: t.dir ? (t.dir==='up' ? 'UP · towards '+ST[ids[0]].name : 'DOWN · towards '+ST[ids[ids.length-1]].name) : 'Unknown',
       current, next: nextIdx!=null ? ids[nextIdx] : null, nextEta: nextIdx!=null ? this.etaTo(t, ids[nextIdx]) : null,
       age:(Date.now()-t.last.ts)/1000, mode:this.modeLabel(t), state:t.state};
