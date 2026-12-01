@@ -13,3 +13,6 @@
 # Secrets — never commit
 secrets.properties
 app/release/
+
+# Mumbai local map: never commit a RailRadar key
+railradar-config.js

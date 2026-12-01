@@ -115,6 +115,7 @@ button,input{font:inherit;color:inherit}
     <label><input type="checkbox" data-layer="tracks" checked> Schematic tracks (deep zoom)</label>
     <label><input type="checkbox" data-layer="stations" checked> Stations &amp; labels</label>
     <label><input type="checkbox" data-layer="trains" checked> Trains with live GPS</label>
+    <label><input type="checkbox" id="motionOn" checked> Move trains between GPS fixes <small style="color:var(--muted)">(reported speed, max 2 min, stops at next halt)</small></label>
     <label><input type="checkbox" id="showNoGps"> Also show trains without GPS <small style="color:var(--muted)">(hollow · station-board position)</small></label>
   </div>
   <input id="search" type="search" placeholder="Find a station…" aria-label="Find a station" autocomplete="off">
@@ -143,6 +144,8 @@ button,input{font:inherit;color:inherit}
   <div class="ticks"><span>0 · TRACK</span><span>20</span><span>40</span><span>60</span><span>80</span><span>100 · NETWORK</span></div>
 </div>
 
+<!-- RailRadar API key lives in code: railradar-config.js sets window.YATRAIN_RAILRADAR_KEY. Not used inside the Yatrain app (the key stays in native code there). -->
+<script src="railradar-config.js"></script>
 <script>
 (function(){
 'use strict';
@@ -539,7 +542,7 @@ function normFix(raw){
   let ts = raw.timestamp ?? raw.ts ?? raw.time ?? raw.last_updated ?? raw.lastUpdated;
   ts = typeof ts === 'number' ? (ts < 1e12 ? ts*1000 : ts) : Date.parse(ts); if (!isFinite(ts)) return null;
   const n = v => v==null || v==='' ? null : +v;
-  const f = {num, ts, name:raw.name ?? raw.train_name ?? raw.trainName ?? '', dest:raw.destination ?? raw.dest ?? '', speed:n(raw.speed), weak:!!raw.weak, sched:raw.sched || null, delay:n(raw.delayMinutes ?? raw.delay), ac:!!raw.ac, platform:raw.platform||'', trackingMode:raw.trackingMode||'', nextName:raw.nextStation||'', tsFetch:raw.tsSource==='fetch', provider:raw.provider||'',
+  const f = {num, ts, name:raw.name ?? raw.train_name ?? raw.trainName ?? '', dest:raw.destination ?? raw.dest ?? '', speed:n(raw.speed), weak:!!raw.weak, sched:raw.sched || null, motion:raw.motion || null, delay:n(raw.delayMinutes ?? raw.delay), ac:!!raw.ac, platform:raw.platform||'', trackingMode:raw.trackingMode||'', nextName:raw.nextStation||'', tsFetch:raw.tsSource==='fetch', provider:raw.provider||'',
     cur:raw.currentStation ?? raw.current_station_name ?? raw.current_station_code ?? raw.station ?? raw.from ?? null,
     next:raw.nextStation ?? raw.next_station_name ?? raw.next_station ?? raw.to ?? null,
     progress:n(raw.progress), line:raw.line ? String(raw.line).toLowerCase() : null,
@@ -623,14 +626,14 @@ function ingest(raw){
   const prev = t ? {route:t.route, rr:t.rrTo} : null;
   const res = gps ? placeByGps(f, prev) : placeByStations(f, prev);
   if (!t){ t = {num:f.num}; trains.set(f.num, t); }
-  Object.assign(t, {name:f.name||t.name, dest:f.dest||t.dest, speed:f.speed, sched:f.sched || (t.route === undefined ? null : t.sched), delay:f.delay, ac:f.ac, platform:f.platform, trackingMode:f.trackingMode, mode:gps?'GPS':'station', tsFetch:f.tsFetch, provider:f.provider});
+  Object.assign(t, {name:f.name||t.name, dest:f.dest||t.dest, speed:f.speed, motion:f.weak ? null : f.motion, fixAt:f.ts, sched:f.sched || (t.route === undefined ? null : t.sched), delay:f.delay, ac:f.ac, platform:f.platform, trackingMode:f.trackingMode, mode:gps?'GPS':'station', tsFetch:f.tsFetch, provider:f.provider});
   if (!res.ok){ t.state='unmatched'; t.reason=res.reason; t.last=f; needRender=true; if (HK.onTrainUpdate) HK.onTrainUpdate(t); return true; }
   let dir = f.dir || res.dirHint;
   if (!dir && prev && prev.route===res.route && Math.abs(res.rr-prev.rr)>0.02) dir = res.rr < prev.rr ? 'up' : 'down';
   const pair = f.pair || (t.route===res.route ? t.pair : null);
   const now = performance.now();
   if (t.route===res.route && t.rr!=null && Math.abs(res.rr - t.rr) < 3){
-    t.rrFrom = res.rr; t.offFrom = null; t.t0 = now; t.dur = 1;     // no interpolation: show exactly the reported position
+    t.rrFrom = t.rr ?? res.rr; t.offFrom = null; t.t0 = now; t.dur = 1500;   // glide from where the marker is to the new GPS fix
   } else { t.rrFrom = res.rr; t.offFrom = null; t.t0 = now; t.dur = 1; }
   t.hist = (t.route===res.route ? (t.hist||[]) : []).filter(h=>f.ts-h.ts<=180000);
   if (t.hist.length && Math.abs(t.hist[t.hist.length-1].rr-res.rr)>3) t.hist = [];
@@ -652,6 +655,24 @@ function trackFor(t){
   if (t.dir){ const tr = DOUBLE.find(q=>q.dir===t.dir); return {off:tr.off, name:tr.name}; }
   return {off:0, name:'direction unknown'};
 }
+/* Moves a train forward from its last GPS fix at its last reported speed, along its own route.
+   Never passes the next halting station and never runs more than 120 s past the fix; trains
+   standing at a station (speed 0) don't move. A new GPS fix always takes over. */
+function projectRR(t){
+  const m = t.motion; t.projected = 0;
+  if (!m || !t.dir || t.state !== 'live' || !(m.speed > 0) || HK.motionOn === false) return t.rrTo;
+  const sign = t.dir === 'down' ? 1 : -1, ids = t.route.ids, el = clamp((Date.now() - t.fixAt)/1000, 0, 120);
+  let d = m.speed*el/3600, frac = m.p0, ci = Math.round(t.rrTo - sign*m.p0);
+  if (ids[ci] === undefined) return t.rrTo;
+  for (const seg of m.ahead){
+    if (ids[ci + sign] !== seg.id) break;                         // schematic route differs from RailRadar's: don't guess
+    const km = Math.max(seg.km, 0.05), rem = km*(1 - frac);
+    if (d < rem){ frac += d/km; t.projected = el; return ci + sign*Math.min(frac, 0.995); }
+    d -= rem; ci += sign; frac = 0;
+    if (seg.halt) break;                                           // the train stops here
+  }
+  t.projected = el; return ci + sign*Math.min(frac, 0.995);
+}
 const trnNodes = new Map();
 function renderTrains(){
   gTrn.style.display = layerOn.trains ? '' : 'none';
@@ -661,8 +682,9 @@ function renderTrains(){
   for (const t of trains.values()){
     let node = trnNodes.get(t.num);
     if (t.state==='unmatched' || !t.route || (HK.trainHidden && HK.trainHidden(t))){ if (node) node.g.style.display='none'; continue; }
-    const p = t.state==='stale' ? 1 : clamp((now-t.t0)/t.dur, 0, 1);
-    t.rr = t.rrFrom + (t.rrTo - t.rrFrom)*p;
+    const p = t.state==='stale' ? 1 : clamp((now-t.t0)/t.dur, 0, 1), e = p < 1 ? 1 - Math.pow(1-p, 3) : 1;
+    const target = projectRR(t);
+    t.rr = t.rrFrom + (target - t.rrFrom)*e;
     const tk = trackFor(t); t.trackName = tk.name;
     const off = u < 34 ? tk.off : 0;                            // tracks only exist visually at deep zoom
     t.off = off;
@@ -818,7 +840,7 @@ function frame(now){
     const age = (Date.now()-t.last.ts)/1000;
     if (age > DROP_S){ trains.delete(t.num); if (selected===t.num) selectTrain(null); needRender = true; continue; }
     if (age > STALE_S && t.state==='live'){ t.state='stale'; needRender = true; }
-    if (t.route && t.state==='live' && now - t.t0 < t.dur + 50) moving = true;
+    if (t.route && t.state==='live' && (now - t.t0 < t.dur + 50 || (t.motion && t.motion.speed > 0 && HK.motionOn !== false))) moving = true;
   }
   if (follow && selected){ const t = trains.get(selected); if (t && t.wx!=null && (Math.abs(t.wx-cam.cx)+Math.abs(t.wy-cam.cy))>1e-3){ cam.cx = t.wx; cam.cy = t.wy; needRender = true; } }
   if (needRender){ needRender = false; render(); } else if (moving) renderTrains();
@@ -833,7 +855,7 @@ function fitWorld(x0,y0,x1,y1,inset=0){
   const k = clamp(Math.min((W-inset-40)/((x1-x0+30)*S0), (H-230)/((y1-y0+30)*S0)), 1, KMAX);
   flyTo(k, (x0+x1)/2 - (inset/2)/(S0*k), (y0+y1)/2);
 }
-window.__YT = {RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
+window.__YT = {gxyOf:(lon,lat)=>gxy(lon,lat), RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
   getSelected:()=>selected, setFollow:v=>{ follow = v; needRender = true; }, requestRender:()=>{ needRender = true; }, ensureGeo, getGeo:()=>geo,
   hidePopup, refreshStatus, view:()=>({W, H, S0}), fitWorld};
 window.Yatrain = {ingest, applyTheme, selectTrain, zoomToUi:u=>setCam(uToK(u),cam.cx,cam.cy), flyToStation:id=>{const s=ST[findStation(id)];if(s)setCam(cam.k,s.x,s.y);}, get trains(){return trains;}, stations:ST, routes:ROUTES, toScreen};
@@ -933,6 +955,10 @@ window.__ready = true;
 #alertChip button{border:0;background:var(--panel2);border-radius:8px;padding:5px 9px;cursor:pointer;font-weight:700}
 @media (max-width:899px){ #alertChip{top:calc(var(--sc-h,170px) + 22px);left:12px;right:64px;transform:none} }
 @media (min-width:900px) and (max-width:1180px){ #alertChip{left:auto;right:64px;transform:none;top:auto;bottom:140px} }
+@keyframes youPulse{from{transform:scale(1);opacity:.55}to{transform:scale(2.8);opacity:0}}
+.you-pulse{transform-box:fill-box;transform-origin:center;animation:youPulse 1.8s ease-out infinite}
+.you{cursor:pointer}
+@media (prefers-reduced-motion:reduce){ .you-pulse{animation:none} }
 #alarm{position:fixed;inset:0;z-index:50;background:rgba(10,15,25,.72);display:grid;place-items:center;padding:16px}
 .alarm-card{background:var(--panel);border-radius:22px;padding:26px 22px;max-width:420px;width:100%;text-align:center;box-shadow:var(--shadow);border:3px solid var(--warn)}
 .alarm-card h2{margin:6px 0;font-size:24px} .alarm-card p{color:var(--muted)}
@@ -1014,12 +1040,13 @@ const IST = {
 };
 const hm = s => { if (!s) return null; const [h,m] = String(s).split(':').map(Number); return isFinite(h) && isFinite(m) ? h*60 + m : null; };
 const fmtHM = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
+try{ localStorage.removeItem('yt-rr-key'); }catch{}          // older versions stored a pasted key; no longer used
 const RR = {
   base: 'https://api.railradar.in',
   perMin: clamp(+new URLSearchParams(location.search).get('rrpm') || 12, 1, 25),
   started: Date.now(), spent: [], remainingMin: null, remainingMonth: null, lastError: '', ok: null,
   cache: new Map(), pending: new Map(), cbs: new Map(), seq: 0, used: 0,
-  key(){ return store.get('yt-rr-key', ''); },
+  key(){ return this.clean(window.YATRAIN_RAILRADAR_KEY || ''); },
   clean(k){ return String(k || '').replace(/^\s*(authorization|x-api-key)\s*:\s*/i, '').replace(/^\s*bearer\s+/i, '').replace(/["'`\s]/g, ''); },
   budgetLeft(){
     const now = Date.now(); this.spent = this.spent.filter(t => now - t < 60000);
@@ -1040,9 +1067,9 @@ const RR = {
       let j = null; try{ j = JSON.parse(body); }catch{}
       if (status === 0) throw new Error(this.lastError = 'RailRadar unreachable (network)');
       if (status === 401 || status === 403){ this.ok = false; this.authStatus = status;
-        const where = NATIVE ? "the app's RAILRADAR_KEY (secrets.properties)" : 'the key saved in this browser';
+        const where = NATIVE ? "the app's RAILRADAR_KEY (secrets.properties)" : 'the key in railradar-config.js';
         this.lastError = status === 403 ? `RailRadar says the plan for ${where} is inactive or the key was revoked (403)`
-          : (!NATIVE && !this.key()) ? 'No RailRadar API key entered yet: tap 🚆 and paste your rg_… key'
+          : (!NATIVE && !this.key()) ? 'No RailRadar API key in railradar-config.js (put it next to index.html)'
           : `RailRadar rejected ${where} (401). Copy the key again from your RailRadar dashboard; it must be for api.railradar.in`;
         throw new Error(this.lastError); }
       if (status === 429){ this.remainingMin = 0; throw Object.assign(new Error(this.lastError = 'RailRadar rate limit reached; slowing down'), {budget:true}); }
@@ -1075,6 +1102,7 @@ const Live = {
   hubs(){ const out = new Map(); for (const [g, ids] of Object.entries(LINE_HUBS)){ if (!LineService.active(g)) continue; for (const id of ids){ const c = Y.rrCode(id, HUB_LINE[g]); if (c && !out.has(c)) out.set(c, g); } } return out; },
   weight(t){
     if (Y.getSelected() === t.num || this.watch.has(t.num)) return 6;
+    if (!t.lastFetch) return 2.5;                                  // every new train gets one GPS check, even while hidden as "no GPS"
     const tr = Y.trains.get(t.num);
     if (tr && tr.wx != null){ if (HK.trainHidden && tr.route && HK.trainHidden(tr)) return 0.3; const [sx,sy] = Y.toScreen(tr.wx, tr.wy), v = Y.view(); if (sx > 0 && sx < v.W && sy > 0 && sy < v.H) return 3; }
     return t.lastFetch ? 1 : 2;
@@ -1183,12 +1211,17 @@ function liveToFix(x, t){
   const sched = {};
   for (let k = Math.max(0, i + 1); k < route.length; k++){ const id = idOf(route[k].stationCode), st = route[k].scheduledArrival || route[k].scheduledDeparture; const ms = st ? Date.parse(st) : NaN;
     if (id && isFinite(ms)) sched[id] = ms + (x.delayMinutes || 0)*60e3; }
+  const speed = cl.status === 'at-station' ? 0 : (cl.speedKmh > 0 ? cl.speedKmh : (i >= 0 && route[i].speedToNextStationKmph) || 0);
+  const ahead = [];
+  if (i >= 0 && nextId){ let last = route[i].distance; for (let k = i + 1; k < route.length && ahead.length < 8; k++){ const id = idOf(route[k].stationCode); if (!id) continue;
+    ahead.push({id, km:route[k].distance - last, halt:route[k].isHalt !== false}); last = route[k].distance; if (route[k].isHalt !== false) break; } }
+  const motion = speed > 0 && ahead.length ? {speed:clamp(speed, 0, 110), ahead, p0:clamp(progress, 0, 0.98)} : null;
   const ttype = (x.train && x.train.type) || (t && t.type) || '';
   return {trainNumber:x.trainNumber, name:x.trainName, currentStation:ST[curId].name, nextStation:nextId ? ST[nextId].name : null,
     progress:clamp(progress, 0, 0.98), line:best && best.c ? best.r.line : null, track,
     timestamp:x.lastUpdatedAt || Date.now(), tsSource:x.lastUpdatedAt ? 'source' : 'fetch', speed:cl.speedKmh,
     delayMinutes:x.delayMinutes, destination:x.train && x.train.destination && x.train.destination.name, provider:'RailRadar',
-    sched, trackingMode:x.trackingMode || '', platform:nh && nh.platform ? `${nh.platform} at ${ST[idOf(nh.stationCode)] ? ST[idOf(nh.stationCode)].name : nh.stationName}` : '', ac:/\bAC\b/i.test(ttype)};
+    sched, motion, trackingMode:x.trackingMode || '', platform:nh && nh.platform ? `${nh.platform} at ${ST[idOf(nh.stationCode)] ? ST[idOf(nh.stationCode)].name : nh.stationName}` : '', ac:/\bAC\b/i.test(ttype)};
 }
 let liveTimer = 0;
 function liveChanged(){
@@ -1199,7 +1232,7 @@ function liveChanged(){
       (RR.ok === false ? RR.lastError : `RailRadar live GPS: ${s.gps} trains` + (s.noGps ? ` (+${s.noGps} without GPS${showNoGps ? '' : ', hidden'})` : '') + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
     Y.refreshStatus();
     const ban = $('banner');                       // make a key problem impossible to miss
-    if (RR.ok === false){ ban.textContent = '⚠ ' + RR.lastError + (NATIVE ? '' : ' (tap here)'); ban.style.display = 'block'; ban.style.cursor = NATIVE ? '' : 'pointer'; ban.onclick = NATIVE ? null : () => Views.tracknum(); }
+    if (RR.ok === false){ ban.textContent = '⚠ ' + RR.lastError; ban.style.display = 'block'; ban.style.cursor = ''; ban.onclick = null; }
     else if (ban.textContent.startsWith('⚠')){ ban.style.display = 'none'; ban.textContent = ''; }
     if (Sheet.mode === 'tracknum') Views.tracknum(null, true);
   }, 300);
@@ -1271,6 +1304,8 @@ HK.lineAlpha = r => (LineService.active(GROUP[r.line]) ? 1 : 0.15) * (Journey.op
 HK.stationAlpha = st => { let a = [...st.lines].some(l => LineService.active(GROUP[l])) ? 1 : 0.3; if (Journey.option && !Journey.stations.has(st.id)) a = Math.min(a, 0.5); return a; };
 const isGps = t => t.provider === 'RailRadar' ? t.trackingMode === 'real-time' : t.mode === 'GPS';
 HK.isGps = isGps;
+HK.motionOn = store.get('yt-motion', true);
+{ const cb = $('motionOn'); cb.checked = HK.motionOn; cb.addEventListener('change', () => { HK.motionOn = cb.checked; store.set('yt-motion', cb.checked); Y.requestRender(); }); }
 let showNoGps = store.get('yt-show-nogps', false);
 HK.trainHidden = t => !LineService.active(GROUP[t.route.line]) || (!showNoGps && !isGps(t));
 { const cb = $('showNoGps'); cb.checked = showNoGps; cb.addEventListener('change', () => { showNoGps = cb.checked; store.set('yt-show-nogps', showNoGps); Y.requestRender(); liveChanged(); }); }
@@ -1332,10 +1367,46 @@ async function useMyLocation(auto){
   const hint = $('fromHint'); hint.textContent = 'Finding your nearest station…';
   try{
     const r = await LocationService.nearest();
-    Journey.setFrom(r.id);
+    Journey.setFrom(r.id); You.start();
     hint.textContent = r.d > 5 ? `Nearest station is ${ST[r.id].name}, ${r.d.toFixed(1)} km away. Change it if that's wrong.` : `Nearest station: ${ST[r.id].name} (${r.d < 1 ? Math.round(r.d*1000)+' m' : r.d.toFixed(1)+' km'})`;
     setTimeout(() => { if (hint.textContent.startsWith('Nearest')) hint.textContent = ''; }, 6000);
   }catch(e){ hint.textContent = (auto ? '' : '') + e.message + '. Type your station instead.'; }
+}
+
+
+/* ═══ "You": live device location, snapped onto the schematic ═══ */
+const You = {
+  fix: null, place: null, err: '', watching: false, timer: null, wid: null,
+  start(){
+    if (this.watching) return; this.watching = true; this.err = '';
+    if (NATIVE){ const tick = () => { if (!document.hidden) NATIVE.requestLocation(); }; tick(); this.timer = setInterval(tick, 20000); }
+    else if ('geolocation' in navigator){
+      this.wid = navigator.geolocation.watchPosition(p => this.onFix(p.coords.latitude, p.coords.longitude, p.coords.accuracy),
+        e => this.onErr(e.code === 1 ? 'Location permission denied' : 'Location unavailable'), {enableHighAccuracy:true, maximumAge:15000, timeout:30000});
+    } else this.onErr('This browser cannot share location');
+  },
+  stop(){ clearInterval(this.timer); if (this.wid != null) navigator.geolocation.clearWatch(this.wid); this.watching = false; },
+  onFix(lat, lon, acc){ const first = !this.place; this.fix = {lat, lon, acc, at:Date.now()}; this.err = ''; if (/Location|location/.test($('fromHint').textContent)) $('fromHint').textContent = ''; this.place = placeUser(lat, lon); Y.requestRender();
+    if (first && this.flyOnFirst){ this.flyOnFirst = false; Y.flyTo(Y.uToK(50), this.place.wx, this.place.wy); }
+    if (!Journey.from && this.place) Journey.setFrom(this.place.near); },
+  onErr(msg){ this.err = msg; if (/denied/i.test(msg)) this.stop(); $('fromHint').textContent = msg + '. Type your station instead.'; Y.requestRender(); },
+  label(){ const p = this.place; if (!p) return 'You'; return p.at ? `You · at ${ST[p.at].name}` : p.far ? `You · ${p.km.toFixed(1)} km from ${ST[p.near].name}` : `You · near ${ST[p.near].name}`; }
+};
+function placeUser(lat, lon){
+  const g = Y.getGeo() || {}, [ux, uy] = Y.gxyOf(lon, lat);
+  let st = null;                                                   // nearest station
+  for (const [id, [lo, la]] of Object.entries(g)){ if (!ST[id]) continue; const [x, y] = Y.gxyOf(lo, la), d = Math.hypot(x - ux, y - uy); if (!st || d < st.d) st = {id, d}; }
+  if (!st) return null;
+  if (st.d < 300) return {at:st.id, near:st.id, km:st.d/1000, wx:ST[st.id].x, wy:ST[st.id].y};
+  let best = null;                                                 // nearest point on any line between two stations
+  for (const r of ROUTES) for (let i = 0; i < r.ids.length - 1; i++){
+    const A = g[r.ids[i]], B = g[r.ids[i+1]]; if (!A || !B) continue;
+    const [ax, ay] = Y.gxyOf(A[0], A[1]), [bx, by] = Y.gxyOf(B[0], B[1]), dx = bx - ax, dy = by - ay, L2 = dx*dx + dy*dy;
+    const tt = L2 ? clamp(((ux - ax)*dx + (uy - ay)*dy)/L2, 0, 1) : 0, d = Math.hypot(ux - ax - tt*dx, uy - ay - tt*dy);
+    if (!best || d < best.d) best = {r, i, tt, d};
+  }
+  if (best && best.d < 1500){ const q = Y.pointAt(best.r, best.i + best.tt, 0); return {near:st.id, km:st.d/1000, wx:q.x, wy:q.y, line:best.r.line}; }
+  return {near:st.id, far:true, km:st.d/1000, wx:ST[st.id].x, wy:ST[st.id].y};
 }
 
 /* ═══ JourneyPlanningService (graph search over the network) ═══ */
@@ -1547,7 +1618,19 @@ HK.afterRender = () => {
   if (Journey.from) want.set('from', [Journey.from, '#1f9d55', 'A']);
   if (Journey.to) want.set('to', [Journey.to, '#c83232', 'B']);
   if (Journey.option) Journey.option.interchanges.forEach((id,i) => want.set('ix'+i, [id, '#20252c', '⇄']));
-  for (const k of Object.keys(pinEls)) if (!want.has(k)){ pinEls[k].remove(); delete pinEls[k]; }
+  for (const k of Object.keys(pinEls)) if (k !== '__you' && !want.has(k)){ pinEls[k].remove(); delete pinEls[k]; }
+  if (You.place){
+    let g = pinEls.__you;
+    if (!g){ g = pinEls.__you = Y.el('g', {class:'you', 'data-stn':You.place.near, role:'img'}, gPins);
+      Y.el('circle', {r:10, fill:'#2563eb', opacity:.35, class:'you-pulse'}, g);
+      Y.el('circle', {r:8, fill:'#2563eb', stroke:'#fff', 'stroke-width':3}, g);
+      const lb = Y.el('g', {transform:'translate(0 24)'}, g); /* label below the dot, clear of the From pin */ Y.el('rect', {x:-30, y:-10, width:60, height:20, rx:10, fill:'#2563eb', stroke:'#fff', 'stroke-width':1.5}, lb);
+      Y.el('text', {'text-anchor':'middle', 'dominant-baseline':'central', style:'font-size:11px;font-weight:800;fill:#fff;stroke:none'}, lb); }
+    const [sx, sy] = Y.toScreen(You.place.wx, You.place.wy), txt = You.place.far ? `You · ${You.place.km.toFixed(1)} km` : 'You';
+    g.setAttribute('transform', `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`); g.setAttribute('data-stn', You.place.near); g.setAttribute('aria-label', You.label());
+    const t = g.querySelector('text'); t.textContent = txt; const w = Math.max(40, txt.length*6.6 + 14); const rc = g.querySelector('rect'); rc.setAttribute('x', -w/2); rc.setAttribute('width', w);
+    g.querySelector('circle:nth-child(2)').setAttribute('stroke-dasharray', You.place.far ? '3 2' : '');
+  }
   for (const [k,[id,col,lbl]] of want){ const g = pin(k, col, lbl); if (k.startsWith('ix')) g.querySelector('text').textContent = '⇄'; const [sx,sy] = Y.toScreen(ST[id].x, ST[id].y); g.setAttribute('transform', `translate(${sx.toFixed(1)} ${(sy-(k.startsWith('ix')?0:18)).toFixed(1)})`); }
 };
 
@@ -1618,6 +1701,7 @@ const Views = {
       <dt>Now</dt><dd>${esc(s.current)}</dd>
       <dt>Next station</dt><dd>${s.next ? esc(ST[s.next].name)+' · '+etaText(s.nextEta) : '—'}</dd>
       <dt>Last update</dt><dd>${fmtAge(s.age)}${t.tsFetch ? ' <small>(time fetched; the provider gave no timestamp)</small>' : ''}</dd>${t.provider ? `<dt>Source</dt><dd>${esc(t.provider)}</dd>` : ''}
+      <dt>Position</dt><dd>${t.projected > 1 && t.motion ? `Moving · projected from GPS ${Math.round(t.projected)} s ago at ${Math.round(t.motion.speed)} km/h` : t.trackingMode === 'real-time' ? 'Exact GPS fix' : 'Station-level'}</dd>
       <dt>Tracking</dt><dd>${esc(s.mode)}${t.state==='stale'?' · <span class="err">stale, position not updating</span>':''}${t.ambiguous?' · line ambiguous':''}</dd>
       <dt>Track</dt><dd>${esc(t.trackName || '—')}</dd></dl>
       ${s.nextEta && s.nextEta.basis ? `<p class="note">ETAs are estimates from ${esc(s.nextEta.basis)}.</p>` : ''}
@@ -1630,7 +1714,7 @@ const Views = {
     const eFrom = Journey.from ? Tracking.etaTo(t, Journey.from) : null, eTo = Journey.to ? Tracking.etaTo(t, Journey.to) : null;
     const big = (label, id, e) => `<div><small>${label}${id?' · '+esc(ST[id].name):''}</small><b>${id ? (e ? etaText(e) : 'not on route') : '—'}</b></div>`;
     const onboard = Journey.onboard === num;
-    const html = `<dl class="kv"><dt>Now</dt><dd>${esc(s.current)}</dd><dt>Direction</dt><dd>${esc(s.dir)}</dd><dt>Updated</dt><dd>${fmtAge(s.age)} · ${esc(s.mode)}</dd></dl>
+    const html = `<dl class="kv"><dt>Now</dt><dd>${esc(s.current)}${t.projected > 1 && t.motion ? ` <small>(moving at ${Math.round(t.motion.speed)} km/h, projected ${Math.round(t.projected)} s since GPS)</small>` : ''}</dd><dt>Direction</dt><dd>${esc(s.dir)}</dd><dt>Updated</dt><dd>${fmtAge(s.age)} · ${esc(s.mode)}</dd></dl>
       <div class="big2">${big('Reaches your station', Journey.from, eFrom)}${big('Reaches destination', Journey.to, eTo)}</div>
       <ol class="stops">${up.map((id,k) => { const e = Tracking.etaTo(t, id), mine = id===Journey.from || id===Journey.to;
         return `<li class="${mine?'mine':''}" style="--c:${s.color}"><i></i><span>${esc(ST[id].name)}${k===0?'<span class="tag next">NEXT</span>':''}${id===Journey.from?'<span class="tag you">YOUR STATION</span>':''}${id===Journey.to?'<span class="tag dest">DESTINATION</span>':''}</span><span>${etaText(e)}</span></li>`; }).join('') || '<li><span></span><span>Direction unknown, so upcoming stations can’t be listed</span><span></span></li>'}</ol>
@@ -1676,17 +1760,12 @@ const Views = {
     const rows = [...Live.watch].map(n => { const t = Live.trains.get(n) || {}, tr = Y.trains.get(n), on = tr && tr.state !== 'unmatched' && t.onMap;
       return `<li style="--c:var(--accent)"><i></i><span><b>${esc(n)}</b> ${on ? '<span class="tag live">ON MAP</span>' : t.err ? `<br><small class="err">${esc(t.err)}</small>` : '<small>checking…</small>'}${t.name ? `<br><small>${esc(t.name)}</small>` : ''}</span>
       <span>${on ? `<button class="btn" data-act="tracknum-view" data-num="${esc(n)}">View</button>` : ''} <button class="btn" data-act="tracknum-stop" data-num="${esc(n)}">Stop</button></span></li>`; }).join('');
-    const keyOk = RR.ok === true, needKey = !NATIVE && (!RR.key() || RR.ok === false);
-    const keyBox = NATIVE ? (RR.ok === false ? `<p class="err">${esc(RR.lastError)}</p>` : '') : `<details class="note" ${needKey || RR.keyTest ? 'open' : ''}><summary>RailRadar API key ${keyOk ? '<span class="tag live">WORKING</span>' : RR.key() ? (RR.ok === false ? '<span class="tag unmatched">REJECTED</span>' : '') : '<span class="tag unmatched">NOT SET</span>'}</summary>
-      <div class="field" style="margin-top:6px"><label for="rrKey">Key</label><input id="rrKey" type="password" placeholder="rg_…" autocomplete="off" spellcheck="false" value="${esc(RR.key())}"><button class="iconbtn" data-act="rrkey-save" aria-label="Save and test key">✓</button></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0"><button class="btn" data-act="rrkey-test">Test key</button>${RR.key() ? '<button class="btn" data-act="rrkey-clear">Remove key</button>' : ''}</div>
-      <div id="rrKeyResult">${RR.keyTest ? RR.keyTest : ''}</div>
-      <small>Paste only the key (it usually starts with <code>rg_</code>). "Bearer", quotes and spaces are removed automatically. Stored only in this browser.</small></details>`;
+    const keyBox = RR.ok === false ? `<p class="err">${esc(RR.lastError)}</p>` : '';
     const per = {}; for (const t of Y.trains.values()) if (t.provider === 'RailRadar' && t.route && t.state !== 'unmatched'){ const g = GROUP[t.route.line]; per[g] = per[g] || {gps:0, no:0}; HK.isGps(t) ? per[g].gps++ : per[g].no++; }
     const perLine = Object.keys(GCOL).map(g => `<span class="pill" style="background:${GCOL[g]};color:#fff">${g} ${(per[g] || {}).gps || 0}${(per[g] || {}).no ? ` <small>(+${per[g].no} no GPS)</small>` : ''}</span>`).join('');
-    const html = (needKey || (NATIVE && RR.ok === false) ? keyBox : '') + `<p class="note">Live GPS trains per line: ${perLine}</p><p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains RailRadar has no GPS for (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} RailRadar station boards. RailRadar only has GPS when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
+    const html = keyBox + `<p class="note">Live GPS trains per line: ${perLine}</p><p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains RailRadar has no GPS for (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} RailRadar station boards. RailRadar only has GPS when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
       <div class="field"><label for="trackNoIn">Train no.</label><input id="trackNoIn" inputmode="numeric" placeholder="e.g. 95220" autocomplete="off"><button class="iconbtn" data-act="tracknum-go" aria-label="Track">→</button></div>
-      <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>${needKey || (NATIVE && RR.ok === false) ? '' : keyBox}`;
+      <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>`;
     Sheet.open('tracknum', '🚆 Live trains', html, null, keep ? null : false);
     const inp = $('trackNoIn'); if (inp && typed) inp.value = typed; if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') $('sheetBody').querySelector('[data-act="tracknum-go"]').click(); });
   },
@@ -1809,17 +1888,6 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'tracknum-go'){ const v = ($('trackNoIn').value || '').trim(); if (!Live.track(v)) b.closest('.sheet-body').insertAdjacentHTML('afterbegin', '<p class="err">Enter a valid train number.</p>'); else { $('trackNoIn').value = ''; Views.tracknum(null, true); } }
   else if (act === 'tracknum-stop'){ Live.untrack(b.dataset.num); Views.tracknum(null, true); }
   else if (act === 'tracknum-view'){ if (Y.trains.get(b.dataset.num)) Y.selectTrain(b.dataset.num); }
-  else if (act === 'rrkey-save' || act === 'rrkey-test'){
-    if (act === 'rrkey-save' || $('rrKey').value) store.set('yt-rr-key', RR.clean($('rrKey').value));
-    RR.ok = null; RR.lastError = ''; RR.keyTest = '<small>Testing with RailRadar…</small>'; Views.tracknum(null, true);
-    RR.cache.delete('/v1/lookup/search/stations?q=Thane&limit=1');
-    try{ await RR.get('/v1/lookup/search/stations?q=Thane&limit=1', {force:true});
-      RR.keyTest = `<p style="color:var(--accent)"><b>✓ Key works.</b>${RR.remainingMonth != null ? ` ${RR.remainingMonth.toLocaleString()} requests left this month.` : ''} Loading live trains…</p>`;
-      Live.boards.forEach(x => x.due = 0); Live.tick();
-    }catch(e){ RR.keyTest = `<p class="err"><b>✗ ${esc(e.message)}</b></p>`; }
-    Views.tracknum(null, true);
-  }
-  else if (act === 'rrkey-clear'){ store.set('yt-rr-key', ''); RR.ok = null; RR.keyTest = ''; Views.tracknum(null, true); }
   else if (act === 'copy'){ try{ await navigator.clipboard.writeText(b.dataset.text); b.textContent = 'Copied ✓'; }catch{ b.textContent = 'Copy failed'; } }
   else if (act === 'lead'){ Sheet.ctx.lead = +b.dataset.m; Views.alert(Sheet.ctx, true); }
   else if (act === 'alert-train'){ Views.alert({dest: Journey.to, train: num}); }
@@ -1850,7 +1918,7 @@ attachAutocomplete($('inTo'), id => { Journey.setTo(id); if (innerWidth < 700) S
 $('swapBtn').onclick = () => Journey.swap();
 $('clearTo').onclick = () => { Journey.to = null; $('inTo').value = ''; Journey.recalc(); if (Sheet.mode === 'journey') Sheet.close(); };
 $('locBtn').onclick = () => useMyLocation(false);
-$('btnLocate').onclick = async () => { await useMyLocation(false); if (Journey.from){ const s = ST[Journey.from]; Y.flyTo(Y.uToK(45), s.x, s.y); } };
+$('btnLocate').onclick = async () => { if (!You.place) You.flyOnFirst = true; You.start(); if (You.place) Y.flyTo(Y.uToK(50), You.place.wx, You.place.wy); };
 $('btnZoomIn').onclick = () => Y.flyTo(Y.cam.k*1.8, Y.cam.cx, Y.cam.cy, 350);
 $('btnZoomOut').onclick = () => Y.flyTo(Y.cam.k/1.8, Y.cam.cx, Y.cam.cy, 350);
 $('btnFit').onclick = () => { const sel = Y.getSelected() && Y.trains.get(Y.getSelected()); if (Sheet.mode === 'track' && sel && sel.wx != null) Y.flyTo(Y.uToK(48), sel.wx, sel.wy); else if (Journey.option) Journey.fit(); else Y.flyTo(1, 365, 515); };
@@ -1878,8 +1946,9 @@ addEventListener('online', netState); addEventListener('offline', netState); net
 
 /* auto-fill From: only if location permission is already granted, or once on first visit */
 (async () => {
-  if (Journey.from) return;
   let state = 'prompt'; try{ state = (await navigator.permissions.query({name:'geolocation'})).state; }catch{}
+  if (state === 'granted' || (NATIVE && store.get('yt-asked-loc', false))) You.start();      // show "You" straight away when allowed
+  if (Journey.from) return;
   if (state === 'granted' || (state === 'prompt' && !store.get('yt-asked-loc', false))){ store.set('yt-asked-loc', true); useMyLocation(true); }
   else $('fromHint').textContent = 'Tap ⌖ to use your location, or type your station.';
 })();
@@ -1890,10 +1959,10 @@ Alerts.tick();
   b.onclick = () => Views.tracknum(); $('mapCtrls').insertBefore(b, $('btnFit')); }
 Live.tick(); liveChanged();
 Object.assign(window.Yatrain, {
-  __onNativeLocation(lat, lon, acc, err){ const p = LocationService.pending; if (!p) return; LocationService.pending = null; if (err) p.rej(new Error(err)); else p.res({coords:{latitude:lat, longitude:lon, accuracy:acc}}); },
+  __onNativeLocation(lat, lon, acc, err){ if (You.watching){ if (err) You.onErr(err); else You.onFix(lat, lon, acc); } const p = LocationService.pending; if (!p) return; LocationService.pending = null; if (err) p.rej(new Error(err)); else p.res({coords:{latitude:lat, longitude:lon, accuracy:acc}}); },
   __notifPermission(granted){ if (Alerts.a){ Alerts.a.notif = granted ? 'granted' : 'denied'; Alerts.save(); } },
   __rr(id, status, body, remMin, remMonth){ const cb = RR.cbs.get(id); if (cb){ RR.cbs.delete(id); cb({status, body, remMin, remMonth}); } },
-  live: Live, railradar: RR, timetable: Timetable,
+  live: Live, railradar: RR, timetable: Timetable, liveToFix,
   handleBack(){ if (!$('alarm').hidden){ $('alarmDismiss').click(); return true; } if (Sheet.stack.length){ Sheet.back(); return true; } if (Sheet.mode){ Sheet.close(); return true; } return false; },
   registerFareProvider: fn => FareService.providers.push(fn),
   plan: (a,b) => Planner.plan(Y.findStation(a), Y.findStation(b)),
