@@ -128,11 +128,11 @@ button,input{font:inherit;color:inherit}
     <li><b>Line filters (W / C / H / +):</b> selected lines stay bright and the rest are dimmed. Trains on dimmed lines are hidden.</li>
     <li><b>Journey planner:</b> searches the whole station graph for the fastest route, the route with fewest changes, and an alternative that avoids the first route's interchanges. The ranking is a <b>rule</b> (estimated time + 4 min per change), not an AI model. Times are <b>estimates</b>: they use OSM station distances when available, otherwise ~2.6 min per stop, plus ~5 min wait per boarding. No timetable, fast-train pattern or disruption feed is connected.</li>
     <li><b>Tickets:</b> no fares are shown unless a verified fare source is connected (<code>?fares=URL</code> or <code>Yatrain.registerFareProvider</code>). "Buy Ticket" hands over to UTS, the official Indian Railways app.</li>
-    <li><b>Trains:</b> live data comes from <code>?feed=URL</code>. Each train can be sent as stations, e.g. <code>{trainNumber, currentStation, nextStation, progress, direction, track, timestamp}</code>, or as GPS, e.g. <code>{trainNumber, lat, lon, timestamp}</code>. In the Yatrain app, tap 🚆 to track a train number through RailRadar. <b>No simulated or demo trains are ever shown.</b> Every pointer uses its line's colour. Data older than 90 s fades, gets a dashed ring and stops moving.</li>
+    <li><b>Trains:</b> live data comes from <code>?feed=URL</code>. Each train can be sent as stations, e.g. <code>{trainNumber, currentStation, nextStation, progress, direction, track, timestamp}</code>, or as GPS, e.g. <code>{trainNumber, lat, lon, timestamp}</code>. In the Yatrain app, tap 🚆 to track a train number through RailRadar. <b>No simulated or demo trains are ever shown.</b> Trains are found from RailRadar station boards and positioned from GPS shared by passengers on board. Every pointer uses its line's colour; data older than 5 min fades, gets a dashed ring and stops moving.</li>
     <li><b>Arrival alerts:</b> sound, a spoken announcement and a notification (if permitted). Alerts that follow a tracked train re-time themselves as it moves. Journey-based alerts are only timers and say so. A web page can only alarm while it is open; phones may pause background tabs.</li>
     <li>Station names use current official spellings. Ram Mandir, Shelu, Atgaon, Thansit, Umbermali, Bhiwandi Road and Kopar were added.</li>
   </ul>
-  <p>Station coordinates (GPS and location features): © OpenStreetMap contributors (ODbL).</p>
+  <p>Live trains, timetable, station codes and coordinates: RailRadar (api.railradar.in).</p>
 </div>
 <div id="popup" class="panel"></div>
 
@@ -186,6 +186,7 @@ nalasopara|Nala Sopara|228|264|l||nallasopara;nalla sopara
 virar|Virar|228|243|l|M|
 vaitarna|Vaitarna|228|224|l||
 saphale|Saphale|228|206|l||saphala
+kelvaroad|Kelva Road|228|197|l|m|kelva
 palghar|Palghar|228|188|l||
 umroli|Umroli|228|170|l||
 boisar|Boisar|228|152|l||
@@ -270,8 +271,9 @@ turbhe|Turbhe|410|491|l||
 juchandra|Juchandra|258|301|tr||jugnendra
 kamanroad|Kaman Road|287|321|tr||kaman
 kharbao|Kharbao|315|341|tr||
-bhiwandiroad|Bhiwandi Road|336|355|tr|m|
-kopar|Kopar|354|367|tr|m|`;
+bhiwandiroad|Bhiwandi Road|350|352|tr|m|bhivandi road
+kopar|Kopar|388|367|tr|m|
+dighagaon|Digha Gaon|318|428|d|m|digha`;
 
 const LINES = {
   western:{name:'Western', sub:'Churchgate – Dahanu Road', color:'#2fa84f', pair:true},
@@ -283,13 +285,13 @@ const LINES = {
 };
 /* Routes are ordered from the city end, so a decreasing index means UP (towards city). `off` = lateral offset (schematic units) where two lines share a corridor. */
 const ROUTES = [
-  {id:'WR', line:'western', quad:['churchgate','virar'], stops:'churchgate marinelines charniroad grantroad mumbaicentral mahalaxmi lowerparel prabhadevi dadar matungaroad mahim bandra khar santacruz vileparle andheri jogeshwari rammandir goregaon malad kandivali borivali dahisar miraroad bhayandar naigaon vasai nalasopara virar vaitarna saphale palghar umroli boisar vangaon dahanu'},
-  {id:'CR', line:'central', quad:['csmt','kalyan'], stops:'csmt masjid sandhurst byculla chinchpokli curryroad parel dadar matunga sion kurla vidyavihar ghatkopar vikhroli kanjurmarg bhandup nahur mulund thane kalva mumbra diva dombivli thakurli kalyan'},
+  {id:'WR', line:'western', quad:['churchgate','virar'], stops:'churchgate marinelines charniroad grantroad mumbaicentral mahalaxmi lowerparel prabhadevi dadar matungaroad mahim bandra khar santacruz vileparle andheri jogeshwari rammandir goregaon malad kandivali borivali dahisar miraroad bhayandar naigaon vasai nalasopara virar vaitarna saphale kelvaroad palghar umroli boisar vangaon dahanu'},
+  {id:'CR', line:'central', quad:['csmt','kalyan'], stops:'csmt masjid sandhurst byculla chinchpokli curryroad parel dadar matunga sion kurla vidyavihar ghatkopar vikhroli kanjurmarg bhandup nahur mulund thane kalva mumbra diva kopar dombivli thakurli kalyan'},
   {id:'CRN', line:'central', stops:'kalyan shahad ambivli titwala khadavli vasind asangaon atgaon thansit khardi umbermali kasara'},
   {id:'CRS', line:'central', stops:'kalyan vitthalwadi ulhasnagar ambernath badlapur vangani shelu neral bhivpuri karjat palasdhari kelavli dolavli lowjee khopoli'},
   {id:'HR', line:'harbour', off:{csmt:-5,masjid:-5,sandhurst:-5}, stops:'csmt masjid sandhurst dockyard reay cottongreen sewri wadala gtbnagar chunabhatti kurla tilaknagar chembur govandi mankhurd vashi sanpada juinagar nerul seawoods belapur kharghar mansarovar khandeshwar panvel'},
   {id:'HRB', line:'harbourb', off:{mahim:5,bandra:5,khar:5,santacruz:5,vileparle:5,andheri:5,jogeshwari:5,rammandir:5,goregaon:5}, stops:'wadala kingscircle mahim bandra khar santacruz vileparle andheri jogeshwari rammandir goregaon'},
-  {id:'TH', line:'transharbour', off:{juinagar:5,nerul:5,seawoods:5,belapur:5,kharghar:5,mansarovar:5,khandeshwar:5,panvel:5}, stops:'thane airoli rabale ghansoli koparkhairane turbhe juinagar nerul seawoods belapur kharghar mansarovar khandeshwar panvel'},
+  {id:'TH', line:'transharbour', off:{juinagar:5,nerul:5,seawoods:5,belapur:5,kharghar:5,mansarovar:5,khandeshwar:5,panvel:5}, stops:'thane dighagaon airoli rabale ghansoli koparkhairane turbhe juinagar nerul seawoods belapur kharghar mansarovar khandeshwar panvel'},
   {id:'THV', line:'transharbour', off:{sanpada:5,vashi:5}, stops:'turbhe sanpada vashi'},
   {id:'VD', line:'vasaidiva', stops:'vasai juchandra kamanroad kharbao bhiwandiroad kopar diva'}
 ];
@@ -317,6 +319,14 @@ for (const r of ROUTES){
   r.cache = new Map();
 }
 for (const s of Object.values(ST)) s.ix = s.lines.size >= 2;
+/* RailRadar station codes and coordinates, taken from RailRadar /v1/trains/{n}/route responses
+   (one train per line). Codes let the map talk to RailRadar; coordinates power location + timings. */
+const RR_GEO = {"vasai":{"c":["BSR"],"lat":19.38275,"lng":72.83189,"rn":"Vasai Road"},"juchandra":{"c":["JCNR"],"lat":19.3601,"lng":72.87271,"rn":"Juchandra"},"kamanroad":{"c":["KARD"],"lat":19.33655,"lng":72.91869,"rn":"Kaman Road"},"kharbao":{"c":["KHBV"],"lat":19.29816,"lng":72.98411,"rn":"Kharbao"},"bhiwandiroad":{"c":["BIRD"],"lat":19.26867,"lng":73.04613,"rn":"Bhivandi Road"},"kopar":{"c":["KOPR"],"lat":19.21089,"lng":73.07729,"rn":"Kopar"},"diva":{"c":["DIVA"],"lat":19.18865,"lng":73.04244,"rn":"Diva"},"churchgate":{"c":["CCG"],"lat":18.93449,"lng":72.82729,"rn":"Churchgate"},"marinelines":{"c":["MEL"],"lat":18.94566,"lng":72.82378,"rn":"Marine Lines"},"charniroad":{"c":["CYR"],"lat":18.95139,"lng":72.81891,"rn":"Charni Road"},"grantroad":{"c":["GTR"],"lat":18.9635,"lng":72.8161,"rn":"Bombay Grnt Road"},"mumbaicentral":{"c":["MMCT"],"lat":18.970784,"lng":72.819403,"rn":"Mumbai Central"},"mahalaxmi":{"c":["MX"],"lat":18.98209,"lng":72.82406,"rn":"Mahalakshmi"},"lowerparel":{"c":["PL"],"lat":18.99528,"lng":72.83015,"rn":"Lower Parel"},"prabhadevi":{"c":["EPR"],"lat":19.00735,"lng":72.835836,"rn":"Mumbai (elphinstone Road)"},"dadar":{"c":["DDR","DR"],"lat":19.01888,"lng":72.84299,"rn":"Dadar","byLine":{"western":"DDR","central":"DR"}},"matungaroad":{"c":["MRU"],"lat":19.02816,"lng":72.84699,"rn":"Matunga Road"},"mahim":{"c":["MM"],"lat":19.04066,"lng":72.84672,"rn":"Mahim Jn"},"bandra":{"c":["BA"],"lat":19.05417,"lng":72.84126,"rn":"Bandra"},"khar":{"c":["KHAR"],"lat":19.0696,"lng":72.84023,"rn":"Khar"},"santacruz":{"c":["STC"],"lat":19.08156,"lng":72.84164,"rn":"Santa Cruz"},"vileparle":{"c":["VLP"],"lat":19.10004,"lng":72.84406,"rn":"Vile Parle"},"andheri":{"c":["ADH"],"lat":19.11874,"lng":72.84692,"rn":"Andheri"},"jogeshwari":{"c":["JOS"],"lat":19.13647,"lng":72.84896,"rn":"Jogeshwari"},"rammandir":{"c":["RMAR"],"lat":19.151804,"lng":72.850128,"rn":"Ram Mandir"},"goregaon":{"c":["GMN"],"lat":19.16461,"lng":72.84961,"rn":"Goregaon"},"malad":{"c":["MDD"],"lat":19.18723,"lng":72.84898,"rn":"Malad"},"kandivali":{"c":["KILE"],"lat":19.20451,"lng":72.85199,"rn":"Kandivali"},"borivali":{"c":["BVI"],"lat":19.22891,"lng":72.85673,"rn":"Borivali"},"dahisar":{"c":["DIC"],"lat":19.25007,"lng":72.85917,"rn":"Dahisar"},"miraroad":{"c":["MIRA"],"lat":19.27972,"lng":72.85612,"rn":"Mira Road"},"bhayandar":{"c":["BYR"],"lat":19.31093,"lng":72.8526,"rn":"Bhayandar"},"naigaon":{"c":["NIG"],"lat":19.35147,"lng":72.84621,"rn":"Naigaon"},"nalasopara":{"c":["NSP"],"lat":19.4175,"lng":72.81901,"rn":"Nalla Sopara"},"virar":{"c":["VR"],"lat":19.45495,"lng":72.81202,"rn":"Virar"},"vaitarna":{"c":["VTN"],"lat":19.51845,"lng":72.85011,"rn":"Vaitarana"},"saphale":{"c":["SAH"],"lat":19.57721,"lng":72.82139,"rn":"Saphale"},"kelvaroad":{"c":["KLV"],"lat":19.62461,"lng":72.7911,"rn":"Kelva Road"},"palghar":{"c":["PLG"],"lat":19.69807,"lng":72.77214,"rn":"Palghar"},"umroli":{"c":["UOI"],"lat":19.75572,"lng":72.76059,"rn":"Umroli"},"boisar":{"c":["BOR"],"lat":19.79843,"lng":72.76171,"rn":"Boisar"},"vangaon":{"c":["VGN"],"lat":19.88308,"lng":72.76345,"rn":"Vangaon"},"dahanu":{"c":["DRD"],"lat":19.9913,"lng":72.7436,"rn":"Dahanu Road"},"csmt":{"c":["CSMT"],"lat":18.94087,"lng":72.83606,"rn":"Mumbai CSMT"},"masjid":{"c":["MSD"],"lat":18.95195,"lng":72.83834,"rn":"Masjid"},"sandhurst":{"c":["SNRD"],"lat":18.96182,"lng":72.83949,"rn":"Sandhurst Road"},"byculla":{"c":["BY"],"lat":18.97664,"lng":72.83287,"rn":"Byculla"},"chinchpokli":{"c":["CHG"],"lat":18.98692,"lng":72.83292,"rn":"Chinchpokli"},"curryroad":{"c":["CRD"],"lat":18.994,"lng":72.833,"rn":"Currey Road"},"parel":{"c":["PR"],"lat":19.00918,"lng":72.83758,"rn":"Parel"},"matunga":{"c":["MTN"],"lat":19.02733,"lng":72.85026,"rn":"Matunga"},"sion":{"c":["SIN"],"lat":19.047642,"lng":72.864111,"rn":"Sion"},"kurla":{"c":["CLA"],"lat":19.06515,"lng":72.8794,"rn":"Kurla Jn"},"vidyavihar":{"c":["VVH"],"lat":19.079094,"lng":72.897263,"rn":"Vidyavihar"},"ghatkopar":{"c":["GC"],"lat":19.0856,"lng":72.90812,"rn":"Ghat Kopar"},"vikhroli":{"c":["VK"],"lat":19.11194,"lng":72.92847,"rn":"Vikhroli"},"kanjurmarg":{"c":["KJRD"],"lat":19.12815,"lng":72.92825,"rn":"Kanjur Marg"},"bhandup":{"c":["BND"],"lat":19.14228,"lng":72.93779,"rn":"Bhandup"},"nahur":{"c":["NHU"],"lat":19.15452,"lng":72.94683,"rn":"Nahur"},"mulund":{"c":["MLND"],"lat":19.17173,"lng":72.95663,"rn":"Mulund"},"thane":{"c":["TNA"],"lat":19.186157,"lng":72.976186,"rn":"Thane"},"kalva":{"c":["KLVA"],"lat":19.19528,"lng":72.9967,"rn":"Kalwa"},"mumbra":{"c":["MBQ"],"lat":19.19014,"lng":73.02314,"rn":"Mumbra"},"dombivli":{"c":["DI"],"lat":19.21812,"lng":73.08689,"rn":"Dombivli"},"thakurli":{"c":["THK"],"lat":19.22616,"lng":73.0981,"rn":"Thakurli"},"kalyan":{"c":["KYN"],"lat":19.23544,"lng":73.1311,"rn":"Kalyan Jn"},"vitthalwadi":{"c":["VLDI"],"lat":19.22836,"lng":73.1491,"rn":"Vithalwadi"},"ulhasnagar":{"c":["ULNR"],"lat":19.2182,"lng":73.16286,"rn":"Ulhasnagar"},"ambernath":{"c":["ABH"],"lat":19.21042,"lng":73.18356,"rn":"Ambarnath"},"badlapur":{"c":["BUD"],"lat":19.16679,"lng":73.23874,"rn":"Badlapur"},"vangani":{"c":["VGI"],"lat":19.09434,"lng":73.30067,"rn":"Vangni"},"shelu":{"c":["SHLU"],"lat":19.06382,"lng":73.31776,"rn":"Shelu"},"neral":{"c":["NRL"],"lat":19.02696,"lng":73.31852,"rn":"Neral"},"bhivpuri":{"c":["BVS"],"lat":18.970032,"lng":73.331377,"rn":"Bhivpuri Road"},"karjat":{"c":["KJT"],"lat":18.91154,"lng":73.32056,"rn":"Karjat"},"palasdhari":{"c":["PDI"],"lat":18.884151,"lng":73.320876,"rn":"Palasdari"},"kelavli":{"c":["KLY"],"lat":18.845392,"lng":73.318814,"rn":"Kelavli"},"dolavli":{"c":["DLV"],"lat":18.833481,"lng":73.320324,"rn":"Dolavali"},"lowjee":{"c":["LWJ"],"lat":18.809231,"lng":73.3353,"rn":"Lowjee"},"khopoli":{"c":["KHPI"],"lat":18.790504,"lng":73.344086,"rn":"Khopoli"},"shahad":{"c":["SHAD"],"lat":19.24426,"lng":73.15828,"rn":"Shahad"},"ambivli":{"c":["ABY"],"lat":19.267548,"lng":73.172201,"rn":"Ambivli"},"titwala":{"c":["TLA"],"lat":19.296395,"lng":73.203268,"rn":"Titwala"},"khadavli":{"c":["KDV"],"lat":19.356509,"lng":73.218941,"rn":"Khadavli"},"vasind":{"c":["VSD"],"lat":19.406511,"lng":73.267471,"rn":"Vasind"},"asangaon":{"c":["ASO"],"lat":19.43921,"lng":73.30781,"rn":"Asangaon"},"atgaon":{"c":["ATG"],"lat":19.50446,"lng":73.32816,"rn":"Atgaon"},"thansit":{"c":["THS"],"lat":19.55008,"lng":73.35176,"rn":"Thansit"},"khardi":{"c":["KE"],"lat":19.58017,"lng":73.39407,"rn":"Khardi"},"umbermali":{"c":["OMB"],"lat":19.62835,"lng":73.42296,"rn":"Umbermali"},"kasara":{"c":["KSRA"],"lat":19.6483,"lng":73.47306,"rn":"Kasara"},"dockyard":{"c":["DKRD"],"lat":18.9663,"lng":72.84422,"rn":"Dockyard Road"},"reay":{"c":["RRD"],"lat":18.97628,"lng":72.84449,"rn":"Reay Road"},"cottongreen":{"c":["CTGN"],"lat":18.98649,"lng":72.84326,"rn":"Cotton Green"},"sewri":{"c":["SVE"],"lat":18.99762,"lng":72.85399,"rn":"Sewri"},"wadala":{"c":["VDLR"],"lat":19.01599,"lng":72.85889,"rn":"Vadala Road"},"gtbnagar":{"c":["GTBN"],"lat":19.037815,"lng":72.864071,"rn":"Guru T B Nagar"},"chunabhatti":{"c":["CHF"],"lat":19.051546,"lng":72.868994,"rn":"Chunabhatti"},"tilaknagar":{"c":["TKNG"],"lat":19.06554,"lng":72.89102,"rn":"Tilaknagar"},"chembur":{"c":["CMBR"],"lat":19.06266,"lng":72.90125,"rn":"Chembur"},"govandi":{"c":["GV"],"lat":19.05575,"lng":72.91456,"rn":"Govandi"},"mankhurd":{"c":["MNKD"],"lat":19.04681,"lng":72.93217,"rn":"Mankhurd"},"vashi":{"c":["VSH"],"lat":19.06319,"lng":72.99885,"rn":"Vashi"},"sanpada":{"c":["SNCR"],"lat":19.0659,"lng":73.00964,"rn":"Sanpada"},"juinagar":{"c":["JNJ"],"lat":19.05585,"lng":73.01844,"rn":"Jui Nagar"},"nerul":{"c":["NEU"],"lat":19.033139,"lng":73.018182,"rn":"Nerul"},"seawoods":{"c":["SWDV"],"lat":19.021918,"lng":73.01892,"rn":"Seawoodsdarave"},"belapur":{"c":["BEPR"],"lat":19.01907,"lng":73.03917,"rn":"Belapur Cbd"},"kharghar":{"c":["KHAG"],"lat":19.02614,"lng":73.05956,"rn":"Kharghar"},"mansarovar":{"c":["MANR"],"lat":19.01662,"lng":73.08056,"rn":"Mansarovar"},"khandeshwar":{"c":["KNDS"],"lat":19.00741,"lng":73.09524,"rn":"Khandeshwar"},"panvel":{"c":["PNVL"],"lat":18.990627,"lng":73.120335,"rn":"Panvel"},"kingscircle":{"c":["KCE"],"lat":19.03191,"lng":72.85762,"rn":"Kings Circle"},"dighagaon":{"c":["DIGH"],"lat":19.17582,"lng":72.99471,"rn":"Digha Gaon"},"airoli":{"c":["AIRL"],"lat":19.1586,"lng":72.99938,"rn":"Airoli"},"rabale":{"c":["RABE"],"lat":19.13678,"lng":73.00275,"rn":"Rabale"},"ghansoli":{"c":["GNSL"],"lat":19.11617,"lng":73.00709,"rn":"Ghansoli"},"koparkhairane":{"c":["KPHN"],"lat":19.10333,"lng":73.0113,"rn":"Kopar Khairane"},"turbhe":{"c":["TUH"],"lat":19.07622,"lng":73.01776,"rn":"Turbhe"}};
+const RR_CODE_TO_ID = {};
+for (const [id, g] of Object.entries(RR_GEO)){ if (!ST[id]) continue; ST[id].lat = g.lat; ST[id].lng = g.lng; ST[id].rrCodes = g.c;
+  for (const c of g.c){ RR_CODE_TO_ID[c] = id; if (!ALIAS.has(norm(c))) ALIAS.set(norm(c), id); }
+  if (g.rn && !ALIAS.has(norm(g.rn))) ALIAS.set(norm(g.rn), id); }
+const rrCode = (id, line) => { const g = RR_GEO[id]; if (!g) return null; const l = LINES[line] && LINES[line].group || line; return (g.byLine && (g.byLine[line] || g.byLine[l])) || g.c[0]; };
 const isQuadAt = (r,i) => r.quadRange && i >= r.quadRange[0] && i < r.quadRange[1];
 
 function offsetLine(pts, offs){
@@ -440,7 +450,8 @@ function flyTo(k, cx, cy, ms=900){
 /* ═════════════════════ render ═════════════════════ */
 const layerOn = {bg:true,tracks:true,stations:true,trains:true};
 let needRender = true;
-const fade = (u,a,b) => clamp((a-u)/(a-b),0,1);           // 0 at u≥a → 1 at u≤b
+const fade = (u,a,b) => clamp((a-u)/(a-b),0,1);
+const stnOrder = [...stnNodes].sort((a,b) => (b.s.major*4 + b.s.ix*3 - b.s.minor*2) - (a.s.major*4 + a.s.ix*3 - a.s.minor*2));           // 0 at u≥a → 1 at u≤b
 const LABEL_OFF = {l:[-10,4,'end'],r:[10,4,'start'],t:[0,-10,'middle'],b:[0,16,'middle'],tl:[-8,-8,'end'],tr:[8,-8,'start'],br:[8,12,'start'],d:[7,-6,'start']};
 const trkLblPool = [];
 function render(){
@@ -464,7 +475,9 @@ function render(){
   const dotScale = clamp(Math.sqrt(S0/0.75)*Math.pow(k,0.22), 0.7, 1.9) * (u<30 ? 1-fade(u,30,22)*0.55 : 1);
   const fs = clamp(10.5*Math.sqrt(S0/0.75)*Math.pow(k,0.2), 8.5, 17);
   const margin = 80;
-  for (const n of stnNodes){
+  const placed = [];
+  const overlaps = b => placed.some(p => b[0] < p[2] && b[2] > p[0] && b[1] < p[3] && b[3] > p[1]);
+  for (const n of stnOrder){
     const {s:st} = n, [sx,sy] = toScreen(st.x, st.y);
     const vis = sx>-margin && sx<W+margin && sy>-margin && sy<H+margin;
     n.g.style.display = vis ? '' : 'none';
@@ -480,6 +493,12 @@ function render(){
     n.t.setAttribute('x', lx.toFixed(1)); n.t.setAttribute('y', ly.toFixed(1));
     n.t.setAttribute('text-anchor', o[2]); n.t.setAttribute('font-size', ((st.major?1.12:1)*fs).toFixed(1));
     n.t.setAttribute('transform', side==='d' ? `rotate(-52 ${lx.toFixed(1)} ${ly.toFixed(1)})` : '');
+    const size = (st.major?1.12:1)*fs, w = n.s.name.length*size*0.56, h = size;
+    let box;
+    if (side==='d') box = [lx-1, ly-w*0.8, lx+w*0.62, ly+2];
+    else { const x0 = o[2]==='end' ? lx-w : o[2]==='middle' ? lx-w/2 : lx; box = [x0, ly-h*0.85, x0+w, ly+h*0.25]; }
+    if (overlaps(box) && !(st.major && k < 1.2)) { n.t.style.display = 'none'; continue; }
+    placed.push(box);
   }
   // track name labels at deep zoom
   let used = 0;
@@ -512,14 +531,14 @@ function render(){
 }
 
 /* ═════════════════════ trains ═════════════════════ */
-const STALE_S = 90, DROP_S = 900;
+const STALE_S = 300, DROP_S = 1800;   // crowd-sourced GPS reports arrive every 1–3 min
 const trains = new Map(); let selected = null, follow = false;
 function normFix(raw){
   const num = String(raw.trainNumber ?? raw.train_number ?? raw.number ?? raw.id ?? '').trim(); if (!num) return null;
   let ts = raw.timestamp ?? raw.ts ?? raw.time ?? raw.last_updated ?? raw.lastUpdated;
   ts = typeof ts === 'number' ? (ts < 1e12 ? ts*1000 : ts) : Date.parse(ts); if (!isFinite(ts)) return null;
   const n = v => v==null || v==='' ? null : +v;
-  const f = {num, ts, name:raw.name ?? raw.train_name ?? raw.trainName ?? '', dest:raw.destination ?? raw.dest ?? '', speed:n(raw.speed), tsFetch:raw.tsSource==='fetch', provider:raw.provider||'',
+  const f = {num, ts, name:raw.name ?? raw.train_name ?? raw.trainName ?? '', dest:raw.destination ?? raw.dest ?? '', speed:n(raw.speed), weak:!!raw.weak, sched:raw.sched || null, delay:n(raw.delayMinutes ?? raw.delay), ac:!!raw.ac, platform:raw.platform||'', trackingMode:raw.trackingMode||'', nextName:raw.nextStation||'', tsFetch:raw.tsSource==='fetch', provider:raw.provider||'',
     cur:raw.currentStation ?? raw.current_station_name ?? raw.current_station_code ?? raw.station ?? raw.from ?? null,
     next:raw.nextStation ?? raw.next_station_name ?? raw.next_station ?? raw.to ?? null,
     progress:n(raw.progress), line:raw.line ? String(raw.line).toLowerCase() : null,
@@ -547,7 +566,7 @@ function placeByStations(f, prev){
 }
 
 /* GPS placement via OSM station coordinates (fetched lazily, ODbL) */
-let geo = null, geoLoading = null, geoPartial = false; const geoQueue = [];
+let geo = Object.fromEntries(Object.entries(RR_GEO).map(([id,g]) => [id, [g.lng, g.lat]])), geoLoading = null, geoPartial = false; const geoQueue = [];
 const OVERPASS = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
 const KX = Math.cos(19.1*Math.PI/180)*111320, KY = 110574, gxy = (lon,lat) => [(lon-72.9)*KX, (lat-19.1)*KY];
 async function loadGeo(){
@@ -593,7 +612,7 @@ function ingest(raw){
   const f = normFix(raw); if (!f) return false;
   if ((Date.now()-f.ts)/1000 > DROP_S) return false;
   let t = trains.get(f.num);
-  if (t && f.ts <= t.last.ts) return false;                     // out of order / duplicate
+  if (t && f.ts <= t.last.ts && !(t.last.weak && !f.weak)) return false;   // out of order / duplicate (a precise fix always beats a coarse one)
   const gps = f.lat!=null && f.lon!=null && !f.cur;
   if (gps && !geo){
     geoQueue.push(raw);
@@ -603,14 +622,14 @@ function ingest(raw){
   const prev = t ? {route:t.route, rr:t.rrTo} : null;
   const res = gps ? placeByGps(f, prev) : placeByStations(f, prev);
   if (!t){ t = {num:f.num}; trains.set(f.num, t); }
-  Object.assign(t, {name:f.name||t.name, dest:f.dest||t.dest, speed:f.speed, mode:gps?'GPS':'station', tsFetch:f.tsFetch, provider:f.provider});
+  Object.assign(t, {name:f.name||t.name, dest:f.dest||t.dest, speed:f.speed, sched:f.sched || (t.route === undefined ? null : t.sched), delay:f.delay, ac:f.ac, platform:f.platform, trackingMode:f.trackingMode, mode:gps?'GPS':'station', tsFetch:f.tsFetch, provider:f.provider});
   if (!res.ok){ t.state='unmatched'; t.reason=res.reason; t.last=f; needRender=true; if (HK.onTrainUpdate) HK.onTrainUpdate(t); return true; }
   let dir = f.dir || res.dirHint;
   if (!dir && prev && prev.route===res.route && Math.abs(res.rr-prev.rr)>0.02) dir = res.rr < prev.rr ? 'up' : 'down';
   const pair = f.pair || (t.route===res.route ? t.pair : null);
   const now = performance.now();
   if (t.route===res.route && t.rr!=null && Math.abs(res.rr - t.rr) < 3){
-    t.rrFrom = t.rr; t.offFrom = t.off ?? 0; t.t0 = now; t.dur = clamp((f.ts - t.last.ts), 600, 8000);
+    t.rrFrom = t.rr; t.offFrom = t.off ?? 0; t.t0 = now; t.dur = clamp((f.ts - t.last.ts), 600, 20000);
   } else { t.rrFrom = res.rr; t.offFrom = null; t.t0 = now; t.dur = 1; }
   t.hist = (t.route===res.route ? (t.hist||[]) : []).filter(h=>f.ts-h.ts<=180000);
   if (t.hist.length && Math.abs(t.hist[t.hist.length-1].rr-res.rr)>3) t.hist = [];
@@ -637,6 +656,7 @@ function renderTrains(){
   gTrn.style.display = layerOn.trains ? '' : 'none';
   const now = performance.now(), u = kToU(cam.k), s = S();
   const sc = clamp(Math.sqrt(S0/0.75)*Math.pow(cam.k,0.2), 0.8, 1.9);
+  const crowd = new Map();
   for (const t of trains.values()){
     let node = trnNodes.get(t.num);
     if (t.state==='unmatched' || !t.route || (HK.trainHidden && HK.trainHidden(t))){ if (node) node.g.style.display='none'; continue; }
@@ -652,21 +672,30 @@ function renderTrains(){
       const g = el('g',{class:'trn','data-trn':t.num,role:'button',tabindex:0},gTrn);
       const halo = el('circle',{r:13,opacity:.22},g), ring = el('circle',{r:16,fill:'none','stroke-width':2.5,stroke:'var(--text)'},g);
       const staleRing = el('circle',{r:11,fill:'none','stroke-width':1.6,'stroke-dasharray':'3 3',stroke:'var(--text)'},g);
-      const arrow = el('path',{d:'M10 0L-7 -7.5L-3.5 0L-7 7.5Z',stroke:'var(--halo)','stroke-width':1.6,'stroke-linejoin':'round'},g);
+      const arrow = el('g',{},g);                                   // train seen from above, nose = direction of travel
+      const body = el('path',{d:'M13 0C13-4.2 10.5-6 6.5-6H-10Q-12-6-12-4V4Q-12 6-10 6H6.5C10.5 6 13 4.2 13 0Z',stroke:'var(--halo)','stroke-width':1.8,'stroke-linejoin':'round'},arrow);
+      el('path',{d:'M6.5-3.4H9.6Q11-3.4 11-1.6V1.6Q11 3.4 9.6 3.4H6.5Z',fill:'#fff',opacity:.85},arrow);   // windscreen
+      el('path',{d:'M-9-2.2H3.5M-9 2.2H3.5',stroke:'#fff','stroke-width':1.2,opacity:.55},arrow);       // coach line
       const dot = el('circle',{r:4,fill:'var(--halo)'},g);
       const lbl = el('text',{y:-17,'text-anchor':'middle'},g);
-      node = {g,halo,ring,staleRing,arrow,dot,lbl}; trnNodes.set(t.num,node);
+      const ac = el('g',{transform:'translate(11 -11)'},g); el('rect',{x:-8,y:-6,width:16,height:12,rx:4,fill:'#0ea5e9',stroke:'var(--halo)','stroke-width':1.2},ac); el('text',{y:0.5,'text-anchor':'middle','dominant-baseline':'central',style:'font-size:7.5px;fill:#fff;stroke:none;font-weight:900'},ac).textContent='AC';
+      const dl = el('g',{transform:'translate(-13 -11)'},g); el('rect',{x:-11,y:-6,width:22,height:12,rx:4,fill:'#c83232',stroke:'var(--halo)','stroke-width':1.2},dl); const dlt = el('text',{y:0.5,'text-anchor':'middle','dominant-baseline':'central',style:'font-size:7.5px;fill:#fff;stroke:none;font-weight:900'},dl);
+      node = {g,halo,ring,staleRing,arrow,body,dot,lbl,ac,dl,dlt}; trnNodes.set(t.num,node);
     }
-    const [sx,sy] = toScreen(q.x,q.y);
+    let [sx,sy] = toScreen(q.x,q.y);
+    const cell = Math.round(sx/18)+','+Math.round(sy/18), nth = crowd.get(cell) || 0; crowd.set(cell, nth+1);
+    if (nth){ const ring = Math.ceil(nth/6), a = (nth-1)%6 * Math.PI/3 + ring*0.5; sx += Math.cos(a)*30*sc*ring; sy += Math.sin(a)*30*sc*ring; }   // fan out trains sharing a spot
     const col = LINES[t.route.line].color, stale = t.state==='stale';      // pointer always wears its line colour
     node.g.style.display='';
     node.g.setAttribute('transform', `translate(${sx.toFixed(1)} ${sy.toFixed(1)}) scale(${sc.toFixed(3)})`);
-    node.halo.setAttribute('fill', col); node.halo.setAttribute('opacity', stale ? .15 : .4); node.arrow.setAttribute('fill', col); node.arrow.setAttribute('opacity', stale ? .45 : 1); node.dot.setAttribute('opacity', stale ? .45 : 1); node.staleRing.style.display = stale ? '' : 'none';
+    node.halo.setAttribute('fill', col); node.halo.setAttribute('opacity', stale ? .15 : .4); node.body.setAttribute('fill', col); node.arrow.setAttribute('opacity', stale ? .45 : 1); node.dot.setAttribute('opacity', stale ? .45 : 1); node.staleRing.style.display = stale ? '' : 'none';
     node.arrow.setAttribute('transform', t.dir ? `rotate(${ang.toFixed(1)})` : 'scale(0)');
     node.dot.setAttribute('r', t.dir ? 0 : 5); node.dot.setAttribute('fill', col);
     node.ring.style.display = selected===t.num ? '' : 'none';
     node.lbl.textContent = t.num + (stale ? ' · stale' : '');
-    node.lbl.style.display = cam.k > 2.2 || selected===t.num ? '' : 'none';
+    node.ac.style.display = t.ac && cam.k > 1.6 ? '' : 'none';
+    const late = t.delay != null && t.delay >= 2; node.dl.style.display = late && cam.k > 1.6 ? '' : 'none'; if (late) node.dlt.textContent = '+' + Math.round(t.delay) + 'm';
+    node.lbl.style.display = (cam.k > 2.2 && (!nth || cam.k > 6)) || selected===t.num ? '' : 'none';
   }
   for (const [num,node] of trnNodes) if (!trains.has(num)){ node.g.remove(); trnNodes.delete(num); }
 }
@@ -803,14 +832,14 @@ function fitWorld(x0,y0,x1,y1,inset=0){
   const k = clamp(Math.min((W-inset-40)/((x1-x0+30)*S0), (H-230)/((y1-y0+30)*S0)), 1, KMAX);
   flyTo(k, (x0+x1)/2 - (inset/2)/(S0*k), (y0+y1)/2);
 }
-window.__YT = {ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
+window.__YT = {RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
   getSelected:()=>selected, setFollow:v=>{ follow = v; needRender = true; }, requestRender:()=>{ needRender = true; }, ensureGeo, getGeo:()=>geo,
   hidePopup, refreshStatus, view:()=>({W, H, S0}), fitWorld};
 window.Yatrain = {ingest, applyTheme, selectTrain, zoomToUi:u=>setCam(uToK(u),cam.cx,cam.cy), flyToStation:id=>{const s=ST[findStation(id)];if(s)setCam(cam.k,s.x,s.y);}, get trains(){return trains;}, stations:ST, routes:ROUTES, toScreen};
 requestAnimationFrame(frame);
 const feed = params.get('feed');
 if (feed) pollFeed(feed, clamp(+params.get('poll')||10, 2, 120));
-else feedState = window.YatrainAndroid ? 'Live trains: track a train number with 🚆 (RailRadar)' : 'No live feed connected: add ?feed=URL';
+else feedState = '';
 refreshStatus();
 window.__ready = true;
 })();
@@ -963,6 +992,233 @@ const isDesktop = () => innerWidth >= 900;
 
 /* Every number below is a named, visible assumption, not timetable data. */
 const CFG = { STOP_MIN:2.6, KMH:42, DWELL_MIN:0.5, CURVE:1.15, WALK_MIN:3, WAIT_MIN:5, DISCOMFORT_PER_CHANGE:4 };
+
+/* ═══ RailRadar client (https://api.railradar.in, docs: railradar.in/docs) ═══
+   Quota-aware: your plan allows ~30 req/min and a monthly cap, so the map spends a small
+   per-minute budget (default 6, ?rrpm=N to change) only while it is visible. */
+const IST = {
+  date(){ return new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata'}).format(new Date()); },
+  min(){ const [h,m] = new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Kolkata', hour:'2-digit', minute:'2-digit', hour12:false}).format(new Date()).split(':').map(Number); return (h%24)*60 + m; }
+};
+const hm = s => { if (!s) return null; const [h,m] = String(s).split(':').map(Number); return isFinite(h) && isFinite(m) ? h*60 + m : null; };
+const fmtHM = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
+const RR = {
+  base: 'https://api.railradar.in',
+  perMin: clamp(+new URLSearchParams(location.search).get('rrpm') || 6, 1, 25),
+  spent: [], remainingMin: null, remainingMonth: null, lastError: '', ok: null,
+  cache: new Map(), pending: new Map(), cbs: new Map(), seq: 0, used: 0,
+  key(){ return store.get('yt-rr-key', ''); },
+  budgetLeft(){
+    const now = Date.now(); this.spent = this.spent.filter(t => now - t < 60000);
+    let cap = this.perMin;
+    if (this.remainingMonth != null && this.remainingMonth < 1500) cap = Math.min(cap, 2);       // protect the monthly quota
+    if (this.remainingMin != null && this.remainingMin < 4) cap = Math.min(cap, this.spent.length);
+    return cap - this.spent.length;
+  },
+  async get(path, {ttl = 0, force = false} = {}){
+    const c = this.cache.get(path); if (c && Date.now() - c.t < ttl) return c.data;
+    if (this.pending.has(path)) return this.pending.get(path);
+    if (!force && this.budgetLeft() <= 0) throw Object.assign(new Error('request budget for this minute used'), {budget:true});
+    this.spent.push(Date.now()); this.used++;
+    const p = this.send(path).then(({status, body, remMin, remMonth}) => {
+      if (remMin != null && remMin !== '') this.remainingMin = +remMin;
+      if (remMonth != null && remMonth !== '') this.remainingMonth = +remMonth;
+      let j = null; try{ j = JSON.parse(body); }catch{}
+      if (status === 0) throw new Error(this.lastError = 'RailRadar unreachable (network)');
+      if (status === 401 || status === 403){ this.ok = false; throw new Error(this.lastError = status === 401 ? 'RailRadar key missing or invalid' : 'RailRadar key revoked or plan inactive'); }
+      if (status === 429){ this.remainingMin = 0; throw Object.assign(new Error(this.lastError = 'RailRadar rate limit reached; slowing down'), {budget:true}); }
+      if (!j || j.success === false){ const code = j && j.error && j.error.code; throw Object.assign(new Error(code || ('HTTP ' + status)), {status, code}); }
+      this.ok = true; this.lastError = '';
+      this.cache.set(path, {t: Date.now(), data: j.data}); return j.data;
+    }).finally(() => this.pending.delete(path));
+    this.pending.set(path, p); return p;
+  },
+  send(path){
+    if (NATIVE && NATIVE.railradarRequest){                       // app: key stays in native code
+      const id = 'r' + (++this.seq);
+      return new Promise(res => { this.cbs.set(id, res); NATIVE.railradarRequest(id, path);
+        setTimeout(() => { if (this.cbs.delete(id)) res({status:0, body:''}); }, 30000); });
+    }
+    const h = {}, k = this.key(); if (k) h.Authorization = 'Bearer ' + k;
+    return fetch(this.base + path, {headers:h, cache:'no-store'})
+      .then(async r => ({status:r.status, body:await r.text(), remMin:r.headers.get('X-RateLimit-Remaining-Min'), remMonth:r.headers.get('X-RateLimit-Remaining-Month')}),
+            () => ({status:0, body:''}));
+  }
+};
+
+/* ═══ Live train provider: RailRadar live station boards → live train positions ═══ */
+// ~25–40 min of running apart, so every running local passes near one of them within a board's window
+const LINE_HUBS = {W:['dadar','borivali','virar'], C:['dadar','thane','kalyan','karjat','titwala'], H:['kurla','vashi','panvel'], TH:['thane','vashi'], VD:['diva']};
+const HUB_LINE = {W:'western', C:'central', H:'harbour', TH:'transharbour', VD:'vasaidiva'};
+const Live = {
+  boards: new Map(), trains: new Map(), watch: new Set(store.get('yt-watch', [])),
+  BOARD_MS: 10*60e3, POS_SEL: 30e3, POS_VIS: 90e3, POS_BG: 240e3,
+  hubs(){ const out = new Map(); for (const [g, ids] of Object.entries(LINE_HUBS)){ if (!LineService.active(g)) continue; for (const id of ids){ const c = Y.rrCode(id, HUB_LINE[g]); if (c && !out.has(c)) out.set(c, g); } } return out; },
+  weight(t){
+    if (Y.getSelected() === t.num || this.watch.has(t.num)) return 6;
+    const tr = Y.trains.get(t.num);
+    if (tr && tr.wx != null){ if (HK.trainHidden && tr.route && HK.trainHidden(tr)) return 0.3; const [sx,sy] = Y.toScreen(tr.wx, tr.wy), v = Y.view(); if (sx > 0 && sx < v.W && sy > 0 && sy < v.H) return 3; }
+    return t.lastFetch ? 1 : 2;
+  },
+  interval(t){ const w = this.weight(t); return w >= 6 ? this.POS_SEL : w >= 3 ? this.POS_VIS : this.POS_BG; },
+  tick(){
+    if (document.hidden || !navigator.onLine || RR.ok === false) return;
+    const now = Date.now(), jobs = [];
+    const late = due => 1 + Math.max(0, now - due)/60e3;            // minutes overdue
+    for (const [code] of this.hubs()){ let b = this.boards.get(code); if (!b) this.boards.set(code, b = {due:now}); if (now >= b.due) jobs.push({board:code, score:(b.ok ? 1 : 2.5) * late(b.due)}); }
+    for (const t of this.trains.values()) if (now >= (t.due || 0)) jobs.push({num:t.num, score:this.weight(t) * (t.lastFetch ? 1 : 1.5) * late(t.due || now)});
+    jobs.sort((a,b) => b.score - a.score);
+    let budget = RR.budgetLeft();
+    for (const j of jobs){ if (budget-- <= 0) break; j.board ? this.fetchBoard(j.board) : this.fetchTrain(j.num); }
+  },
+  async fetchBoard(code){
+    const b = this.boards.get(code); b.due = Date.now() + this.BOARD_MS;
+    try{
+      const d = await RR.get(`/v1/stations/${encodeURIComponent(code)}/live?hours=2`);
+      const now = Date.now();
+      for (const e of d.trains || []){
+        const ty = (e.train && e.train.type) || '', lt = e.live && e.live.type;
+        if (!/EMU|Suburban|Local/i.test(ty) || !['at-station','departed','upcoming'].includes(lt)) continue;
+        if (lt === 'upcoming'){ const ea = Date.parse(e.live.expectedArrivalTime || e.live.expectedDepartureTime); if (!(ea - now < 20*60e3)) continue; }
+        let t = this.trains.get(e.train.number);
+        if (!t) this.trains.set(e.train.number, t = {num:e.train.number, due:now, lastFetch:0});
+        Object.assign(t, {name:e.train.name, type:ty, lastSeen:now, boardDelay:e.live.delayMinutes});
+        // a board entry "at-station" is a real, current position: show it now, refine with /live later
+        if (lt === 'at-station' && !(t.lastFetch && now - t.lastFetch < 5*60e3)){
+          const hubId = Y.RR_CODE_TO_ID[code], idOf = c => Y.RR_CODE_TO_ID[c];
+          const line = lineFor([idOf(e.train.source), hubId, idOf(e.train.destination)].filter(Boolean));
+          if (Y.ingest({trainNumber:e.train.number, name:e.train.name, currentStation:ST[hubId].name, timestamp:d.generatedAt || now, line,
+            delayMinutes:e.live.delayMinutes, destination:(ST[idOf(e.train.destination)] || {}).name || e.train.destination, provider:'RailRadar',
+            trackingMode:'station board', weak:true, platform:e.stop && e.stop.platform ? `${e.stop.platform} at ${ST[hubId].name}` : '', ac:/\bAC\b/i.test(ty)})) t.onMap = true;
+        }
+      }
+      b.err = ''; b.ok = now;
+    }catch(err){ b.due = Date.now() + (err.budget ? 20e3 : 3*60e3); b.err = err.message; }
+    liveChanged();
+  },
+  async fetchTrain(num, force = false){
+    const t = this.trains.get(num); if (!t) return;
+    t.due = Date.now() + this.interval(t);
+    try{
+      const x = await RR.get(`/v1/trains/${encodeURIComponent(num)}/live`, {force});
+      t.lastFetch = Date.now(); t.err = ''; t.status = x.status;
+      const fix = liveToFix(x, t);
+      if (fix){ t.onMap = true; Y.ingest(fix); }
+      else { t.onMap = false; t.err = !x.currentLocation ? 'No live position for this run' : 'Running outside the suburban map'; if (x.status && !/running/i.test(x.status)) this.drop(num, x.status); }
+    }catch(err){
+      t.err = err.message;
+      if (err.budget) t.due = Date.now() + 15e3;
+      else if (err.code === 'TRAIN_NOT_FOUND' || err.code === 'TRAIN_NOT_RUNNING') this.drop(num, err.code === 'TRAIN_NOT_FOUND' ? 'not found' : 'not running today');
+      else t.due = Date.now() + 2*60e3;
+    }
+    liveChanged();
+  },
+  drop(num, why){
+    const t = this.trains.get(num);
+    if (this.watch.has(num)){ if (t){ t.err = why; t.onMap = false; t.due = Date.now() + 10*60e3; } Y.removeTrain(num); return; }
+    this.trains.delete(num); Y.removeTrain(num);
+  },
+  track(raw){
+    const num = String(raw || '').trim().toUpperCase();
+    if (!/^[0-9A-Z][0-9A-Z \-_/]{0,19}$/.test(num)) return false;
+    this.watch.add(num); store.set('yt-watch', [...this.watch]);
+    let t = this.trains.get(num); if (!t) this.trains.set(num, t = {num, lastFetch:0}); t.err = '';
+    this.fetchTrain(num, true); return true;                       // user asked: fetch now, outside the background budget
+  },
+  untrack(num){ this.watch.delete(num); store.set('yt-watch', [...this.watch]); const t = this.trains.get(num); if (t && !t.lastSeen){ this.trains.delete(num); Y.removeTrain(num); } },
+  refreshNow(num){ const t = this.trains.get(num); if (t && Date.now() - (t.lastFetch || 0) > 20e3) this.fetchTrain(num, true); },
+  prune(){ const now = Date.now(); for (const [n,t] of this.trains) if (!this.watch.has(n) && now - (t.lastSeen || 0) > 40*60e3 && now - (t.lastFetch || 0) > 10*60e3){ this.trains.delete(n); Y.removeTrain(n); } },
+  summary(){ const onMap = [...this.trains.values()].filter(t => t.onMap).length; return {onMap, known:this.trains.size, boards:[...this.boards.values()].filter(b => b.ok).length}; }
+};
+for (const n of Live.watch) Live.trains.set(n, {num:n, due:Date.now(), lastFetch:0});
+
+/* which map line a train belongs to: the route containing most of the given stations, in order */
+function lineFor(ids){
+  let best = null;
+  for (const r of ROUTES){ const pos = ids.map(id => r.ids.indexOf(id)).filter(k => k >= 0); const c = pos.length; if (c && (!best || c > best.c)) best = {r, c}; }
+  return best && best.c >= 2 ? best.r.line : null;
+}
+/* RailRadar /live response → map fix. Station codes come from RailRadar itself (RR_GEO). */
+function liveToFix(x, t){
+  const cl = x && x.currentLocation; if (!cl || x.isLive === false) return null;
+  const route = x.route || [], idOf = c => Y.RR_CODE_TO_ID[c];
+  const curId = idOf(cl.stationCode) || Y.findStation(cl.stationName || ''); if (!curId) return null;
+  const i = route.findIndex(s => s.sequence === cl.sequence);
+  let nextId = null, segKm = null;
+  if (i >= 0) for (let k = i + 1; k < route.length; k++){ const id = idOf(route[k].stationCode); if (id){ nextId = id; segKm = route[k].distance - route[i].distance; break; } }
+  let progress = 0;
+  if (cl.status !== 'at-station' && nextId) progress = cl.segmentProgress != null ? cl.segmentProgress : (segKm > 0 ? (cl.distanceFromLastStationKm || 0) / segKm : 0);
+  // which map line: the route sharing the most consecutive station pairs with this train's route
+  const ids = route.map(s => idOf(s.stationCode)).filter(Boolean);
+  let best = null;
+  for (const r of ROUTES){ let c = 0; for (let k = 0; k < ids.length - 1; k++){ const a = r.ids.indexOf(ids[k]); if (a >= 0 && Math.abs(r.ids.indexOf(ids[k+1]) - a) === 1) c++; } if (!best || c > best.c) best = {r, c}; }
+  // fast vs slow: a train that skips any station inside a four-track section is a fast
+  let track = '';
+  if (best && best.r.quadRange){
+    const q = route.filter(s => { const k = best.r.ids.indexOf(idOf(s.stationCode)); return k >= best.r.quadRange[0] && k <= best.r.quadRange[1]; });
+    if (q.length >= 3) track = q.slice(1, -1).some(s => s.isHalt === false) ? 'fast' : 'slow';
+  }
+  const nh = x.nextHalt && route.find(s => s.stationCode === x.nextHalt.stationCode);
+  // expected arrival at each stop ahead = RailRadar scheduled time + current delay
+  const sched = {};
+  for (let k = Math.max(0, i + 1); k < route.length; k++){ const id = idOf(route[k].stationCode), st = route[k].scheduledArrival || route[k].scheduledDeparture; const ms = st ? Date.parse(st) : NaN;
+    if (id && isFinite(ms)) sched[id] = ms + (x.delayMinutes || 0)*60e3; }
+  const ttype = (x.train && x.train.type) || (t && t.type) || '';
+  return {trainNumber:x.trainNumber, name:x.trainName, currentStation:ST[curId].name, nextStation:nextId ? ST[nextId].name : null,
+    progress:clamp(progress, 0, 0.98), line:best && best.c ? best.r.line : null, track,
+    timestamp:x.lastUpdatedAt || Date.now(), tsSource:x.lastUpdatedAt ? 'source' : 'fetch', speed:cl.speedKmh,
+    delayMinutes:x.delayMinutes, destination:x.train && x.train.destination && x.train.destination.name, provider:'RailRadar',
+    sched, trackingMode:x.trackingMode || '', platform:nh && nh.platform ? `${nh.platform} at ${ST[idOf(nh.stationCode)] ? ST[idOf(nh.stationCode)].name : nh.stationName}` : '', ac:/\bAC\b/i.test(ttype)};
+}
+let liveTimer = 0;
+function liveChanged(){
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => {
+    const s = Live.summary();
+    HK.statusExtra = (navigator.onLine ? '' : 'Offline: positions are last known · ') +
+      (RR.ok === false ? RR.lastError : `RailRadar live: ${s.onMap} trains on map` + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
+    Y.refreshStatus();
+    if (Sheet.mode === 'tracknum') Views.tracknum(null, true);
+  }, 300);
+}
+setInterval(() => Live.tick(), 2500);
+setInterval(() => Live.prune(), 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Live.tick(); });
+
+/* ═══ Timetable (RailRadar trains-between, category Local) for the planner ═══ */
+const Timetable = {
+  async leg(fromId, toId, svc){
+    const fc = Y.rrCode(fromId, svc), tc = Y.rrCode(toId, svc);
+    if (!fc || !tc) throw new Error('no RailRadar code for ' + (!fc ? ST[fromId].name : ST[toId].name));
+    const date = IST.date(), key = `yt-tt:${date}:${fc}:${tc}`;
+    let list = store.get(key, null);
+    if (!list){
+      const d = await RR.get(`/v1/trains/between/${fc}/${tc}?date=${date}&category=Local`, {force:true});
+      list = (d.trains || []).map(x => ({n:x.train.number, name:x.train.name, type:x.train.type, dep:hm(x.from.departure), arr:hm(x.to.arrival), dur:x.duration, halts:x.totalHaltsBetween}))
+        .filter(x => x.dep != null && x.arr != null);
+      try{ for (let k = localStorage.length - 1; k >= 0; k--){ const kk = localStorage.key(k); if (kk && kk.startsWith('yt-tt:') && !kk.startsWith('yt-tt:' + date)) localStorage.removeItem(kk); } }catch{}
+      store.set(key, list);
+    }
+    return list;
+  },
+  async enrich(o){
+    const now = IST.min(); let t = now; const legs = [];
+    for (let i = 0; i < o.legs.length; i++){
+      const L = o.legs[i], list = await this.leg(L.from, L.to, L.svc);
+      if (!list.length) return {error:`RailRadar lists no local train ${ST[L.from].name} → ${ST[L.to].name}`};
+      const ready = t + (i ? CFG.WALK_MIN : 0), minH = Math.min(...list.map(x => x.halts ?? 99)), mixed = list.some(x => (x.halts ?? 99) > minH);
+      const cands = list.map(x => ({...x, depAbs: x.dep + (x.dep < ready - 120 ? 1440 : 0)})).filter(x => x.depAbs >= ready).sort((a,b) => a.depAbs - b.depAbs);
+      if (!cands.length) return {error:`No more trains today ${ST[L.from].name} → ${ST[L.to].name}`};
+      const kind = x => mixed ? ((x.halts ?? 99) === minH ? 'Fast' : 'Slow') : '';
+      const pick = cands[0], dur = pick.dur ?? ((pick.arr - pick.dep + 1440) % 1440);
+      legs.push({pick, kind:kind(pick), ac:/\bAC\b/i.test(pick.type || ''), wait:pick.depAbs - ready + (i ? CFG.WALK_MIN : 0), dur,
+                 next:cands.slice(0, 4).map(x => ({n:x.n, dep:x.depAbs, dur:x.dur ?? ((x.arr - x.dep + 1440) % 1440), kind:kind(x), ac:/\bAC\b/i.test(x.type || ''), name:x.name}))});
+      t = pick.depAbs + dur;
+    }
+    return {legs, depart:legs[0].pick.depAbs, arrive:t, total:t - now, at:now};
+  }
+};
+
 
 /* ═══ RailwayLineService ═══ */
 const GROUP = {western:'W', central:'C', harbour:'H', harbourb:'H', transharbour:'TH', vasaidiva:'VD'};
@@ -1142,7 +1398,7 @@ const Assistant = {
 
 /* ═══ TrainTrackingService ═══ */
 const Tracking = {
-  modeLabel(t){ return t.mode === 'GPS' ? 'Live GPS' : 'Live station reports' + (t.provider ? ' · ' + t.provider : ''); },
+  modeLabel(t){ if (t.provider === 'RailRadar') return t.trackingMode === 'real-time' ? 'Live GPS from passengers on board (RailRadar)' : t.trackingMode === 'station board' ? 'At station, per RailRadar live board (refining…)' : `RailRadar · ${t.trackingMode || 'mode not stated'}`; return t.mode === 'GPS' ? 'Live GPS' : 'Live station reports' + (t.provider ? ' · ' + t.provider : ''); },
   rate(t){ const h = t.hist || []; if (h.length < 2) return null; const a = h[0], b = h[h.length-1], dt = (b.ts-a.ts)/1000; if (dt < 20) return null; const r = Math.abs(b.rr-a.rr)/dt; return r > 0.0005 ? r : null; },
   etaTo(t, id){
     if (!t.route || !t.dir) return null;
@@ -1151,6 +1407,7 @@ const Tracking = {
     const delta = t.dir === 'down' ? idx - t.rrTo : t.rrTo - idx;
     if (Math.abs(delta) < 0.03) return {sec:0, at:true, basis:'tracking'};
     if (delta < 0) return {sec:0, passed:true, basis:'tracking'};
+    if (t.sched && t.sched[id]) return {sec:Math.max(0, (t.sched[id] - Date.now())/1000), basis:'RailRadar timetable + live delay', stops:Math.ceil(delta-0.03)};
     const age = (Date.now() - t.last.ts)/1000, r = this.rate(t);
     return r ? {sec:Math.max(0, delta/r - age), basis:'observed movement', stops:Math.ceil(delta-0.03)} : {sec:Math.max(0, delta*CFG.STOP_MIN*60 - age), basis:`~${CFG.STOP_MIN} min per stop`, stops:Math.ceil(delta-0.03)};
   },
@@ -1200,13 +1457,34 @@ const Journey = {
   swap(){ [this.from, this.to] = [this.to, this.from]; $('inFrom').value = this.from ? ST[this.from].name : ''; $('inTo').value = this.to ? ST[this.to].name : ''; if (this.from) store.set('yt-from', this.from); this.recalc(); },
   recalc(){
     this.err = null; this.opts = []; this.sel = 0;
-    if (this.from && this.to){ const res = Planner.plan(this.from, this.to); if (res.error) this.err = res.error; else this.opts = res.opts; if (!geoTried){ geoTried = true; Y.ensureGeo().catch(()=>{}); } }
+    if (this.from && this.to){ const res = Planner.plan(this.from, this.to); if (res.error) this.err = res.error; else { this.opts = res.opts; this.enrich(); } }
     this.draw();
     if (['tickets','buy','alert'].includes(Sheet.mode)) Sheet.refresh();
     else if (this.to && !['train','track'].includes(Sheet.mode)) Views.journey();
     else if (Sheet.mode === 'journey') Views.journey();
   },
   select(i){ this.sel = i; this.draw(); Views.journey(null, true); },
+  ttState: '', ttError: '',
+  async enrich(){
+    const key = this.from + '>' + this.to, opts = this.opts; this.ttState = 'loading'; this.ttError = '';
+    const res = await Promise.all(opts.map(o => Timetable.enrich(o).catch(e => ({error:e.message}))));
+    if (key !== this.from + '>' + this.to || opts !== this.opts) return;          // journey changed meanwhile
+    res.forEach((r, i) => { opts[i].tt = r.error ? null : r; opts[i].ttErr = r.error || ''; });
+    const good = opts.filter(o => o.tt);
+    this.ttState = good.length ? 'ok' : 'error'; this.ttError = good.length ? '' : (res.find(r => r.error) || {}).error || '';
+    if (good.length){
+      const selSig = this.option && this.option.sig;
+      for (const o of opts) o.score = o.tt ? o.tt.total + o.changes*CFG.DISCOMFORT_PER_CHANGE : Infinity;
+      opts.sort((a,b) => a.score - b.score);
+      const minT = Math.min(...good.map(o => o.tt.total)), minC = Math.min(...opts.map(o => o.changes));
+      opts.forEach((o,i) => { o.reasons = []; if (o.tt && o.tt.total <= minT) o.reasons.push('earliest arrival'); if (o.changes === minC) o.reasons.push(o.changes ? 'fewest changes' : 'no change');
+        o.kind = i === 0 ? 'Recommended' : o.changes === minC && o.changes < opts[0].changes ? 'Fewest changes' : o.tt && o.tt.total <= minT ? 'Fastest' : 'Alternative';
+        if (i && o.tt && opts[0].tt && !o.reasons.length) o.reasons.push(`arrives ${o.tt.arrive - opts[0].tt.arrive} min later`); });
+      this.sel = Math.max(0, opts.findIndex(o => o.sig === selSig)); if (!selSig) this.sel = 0;
+      this.draw();
+    }
+    if (Sheet.mode === 'journey') Views.journey(null, true); else if (Sheet.mode === 'alert') Sheet.refresh();
+  },
   draw(){
     gJ.textContent = ''; this.paths = [];
     const o = this.option; this.stations = new Set(o ? o.legs.flatMap(l=>l.stops) : []);
@@ -1270,7 +1548,6 @@ $('sheetHandle').onclick = $('sheetMin').onclick = () => Sheet.toggle();
 $('sheetBack').onclick = () => Sheet.back();
 
 const passengers = {n:1};
-const TrackNo = { status: new Map() };
 const Views = {
   journey(_, keep){
     const o = Journey.option;
@@ -1280,14 +1557,23 @@ const Views = {
     else if (Journey.err){ html = `<p class="err">${esc(Journey.err)}</p>`; }
     else {
       html += Journey.opts.map((x,i) => `<div class="opt${i===Journey.sel?' sel':''}" data-act="opt" data-i="${i}" role="button" tabindex="0" aria-pressed="${i===Journey.sel}">
-        <div class="opt-top"><span class="opt-kind">${esc(x.kind)}</span><span class="opt-time">~${fmtMin(x.total)}</span><span class="opt-sub">${x.changes===0?'Direct':x.changes+' change'+(x.changes>1?'s':'')}${x.interchanges.length?' at '+x.interchanges.map(id=>esc(ST[id].name)).join(', '):''}</span></div>
+        <div class="opt-top"><span class="opt-kind">${esc(x.kind)}</span><span class="opt-time">${x.tt ? fmtMin(x.tt.total) : '~' + fmtMin(x.total)}</span>${x.tt ? `<span class="opt-sub">${fmtHM(x.tt.depart)} → ${fmtHM(x.tt.arrive)}</span>` : ''}<span class="opt-sub">${x.changes===0?'Direct':x.changes+' change'+(x.changes>1?'s':'')}${x.interchanges.length?' at '+x.interchanges.map(id=>esc(ST[id].name)).join(', '):''}</span></div>
         <div>${x.legs.map(l=>`<span class="pill" style="background:${SVC[l.svc].color};color:#fff">${SVC[l.svc].name}</span>`).join('')}${x.reasons.map(r=>`<span class="pill">${esc(r)}</span>`).join('')}</div></div>`).join('');
       if (o){
-        html += `<div class="legs">${Assistant.steps(o).map(s => s.xfer ? `<div class="xfer">${s.html}</div>` : `<div class="leg" style="--c:${SVC[s.leg.svc].color}"><div class="bar"></div>${s.html}</div>`).join('')}
-          <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)}</b><br><small>~${fmtMin(o.total)} door-to-platform from now, including waits</small></p></div></div>`;
+        if (o.tt){
+          html += `<div class="legs">${o.legs.map((L,i) => { const g = o.tt.legs[i], p = g.pick;
+            return (i ? `<div class="xfer">Change at <b>${esc(ST[L.from].name)}</b> · ~${CFG.WALK_MIN} min walk · train leaves ${g.wait} min after you arrive</div>` : '') +
+            `<div class="leg" style="--c:${SVC[L.svc].color}"><div class="bar"></div><p><b>${fmtHM(p.depAbs)}</b> ${esc(ST[L.from].name)} → <b>${fmtHM(p.depAbs + g.dur)}</b> ${esc(ST[L.to].name)}<br>
+              <small>${esc(p.name)} · ${esc(p.n)}${g.kind ? ' · ' + g.kind : ''}${g.ac ? ' · AC' : ''} · ${g.dur} min${i === 0 ? ` · leaves in ${Math.max(0, g.wait)} min` : ''}</small></p></div>`; }).join('')}
+            <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)} ${fmtHM(o.tt.arrive)}</b><br><small>Timetable from RailRadar. Live delays aren't added; check the train's live status.</small></p></div></div>`;
+          html += `<p class="note"><b>Later trains from ${esc(ST[o.legs[0].from].name)}:</b> ${o.tt.legs[0].next.slice(1).map(x => `${fmtHM(x.dep)} ${x.kind ? x.kind[0] : ''}${x.ac ? ' AC' : ''} (${x.n})`).join(' · ') || 'none listed'}</p>`;
+        } else {
+          html += `<div class="legs">${Assistant.steps(o).map(s => s.xfer ? `<div class="xfer">${s.html}</div>` : `<div class="leg" style="--c:${SVC[s.leg.svc].color}"><div class="bar"></div>${s.html}</div>`).join('')}
+          <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)}</b><br><small>~${fmtMin(o.total)} from now, an <b>estimate</b> (${Journey.ttState === 'loading' ? 'loading the RailRadar timetable…' : 'timetable unavailable: ' + esc(o.ttErr || Journey.ttError || 'no data')})</small></p></div></div>`;
+        }
         const nt = Assistant.nextTrain(o);
-        html += `<p class="note"><b>Next tracked train:</b> ${nt ? `${esc(nt.t.num)} reaches ${esc(ST[o.legs[0].from].name)} in ${etaText(nt.eta)}` : 'none reporting on this leg. No timetable is connected, so service frequency is not checked.'}</p>`;
-        html += `<p class="note"><b>How this was chosen:</b> rule-based ranking = estimated time + ${CFG.DISCOMFORT_PER_CHANGE} min per change. Times are <b>estimates</b> ${o.basis==='geo' ? `from OSM station distances at ${CFG.KMH} km/h + ${CFG.DWELL_MIN*60}s dwell` : `at ~${CFG.STOP_MIN} min per stop (station coordinates not loaded)`}; each boarding adds ~${CFG.WAIT_MIN} min wait. Fast trains and through-running are not modelled. Platform numbers: not available from a verified source.</p>`;
+        html += `<p class="note"><b>Next tracked train:</b> ${nt ? `${esc(nt.t.num)} reaches ${esc(ST[o.legs[0].from].name)} in ${etaText(nt.eta)}` : 'none reporting live on this leg right now.'}</p>`;
+        html += `<p class="note"><b>How this was chosen:</b> ${o.tt ? `each route is timed with the next real departures from RailRadar's timetable (local trains only), including the wait at each change; ranked by arrival time + ${CFG.DISCOMFORT_PER_CHANGE} min per change.` : `rule-based estimate (~${CFG.STOP_MIN} min per stop, or station distance at ${CFG.KMH} km/h) until the timetable loads.`} Platform numbers appear in a train's live status when RailRadar reports them.</p>`;
         html += `<div class="ctas"><button class="btn primary big" data-act="show-route">Show Route</button><button class="btn" data-act="tickets">Tickets</button><button class="btn" data-act="alert">🔔 Arrival alert</button></div>`;
       }
     }
@@ -1299,7 +1585,9 @@ const Views = {
     const html = `<dl class="kv">
       <dt>Line</dt><dd><span style="color:${s.color}">●</span> ${esc(s.line)}</dd>
       <dt>Direction</dt><dd>${esc(s.dir)}</dd>
-      <dt>Destination</dt><dd>${esc(t.dest || '—')}</dd>
+      <dt>Destination</dt><dd>${esc(t.dest || '—')}${t.ac ? ' · <b>AC</b>' : ''}${t.trackName && /FAST|SLOW/.test(t.trackName) ? '' : ''}</dd>
+      <dt>Delay</dt><dd>${t.delay == null ? '—' : t.delay <= 0 ? 'On time' : `<span class="err">${Math.round(t.delay)} min late</span>`}</dd>
+      ${t.platform ? `<dt>Platform</dt><dd>${esc(t.platform)} <small>(RailRadar)</small></dd>` : ''}
       <dt>Now</dt><dd>${esc(s.current)}</dd>
       <dt>Next station</dt><dd>${s.next ? esc(ST[s.next].name)+' · '+etaText(s.nextEta) : '—'}</dd>
       <dt>Last update</dt><dd>${fmtAge(s.age)}${t.tsFetch ? ' <small>(time fetched; the provider gave no timestamp)</small>' : ''}</dd>${t.provider ? `<dt>Source</dt><dd>${esc(t.provider)}</dd>` : ''}
@@ -1357,12 +1645,17 @@ const Views = {
   },
   tracknum(_, keep){
     const typed = $('trackNoIn') ? $('trackNoIn').value : '';
-    const rows = [...TrackNo.status].map(([n,s]) => `<li style="--c:var(--accent)"><i></i><span><b>${esc(n)}</b> ${s.state==='ok' ? (Y.trains.get(n) && Y.trains.get(n).state!=='unmatched' ? '<span class="tag live">ON MAP</span>' : `<span class="tag unmatched">NOT ON MUMBAI MAP</span><br><small>${esc((Y.trains.get(n)||{}).reason||'Station is outside the suburban network')}</small>`) : s.state==='loading' ? '<small>checking…</small>' : `<br><small class="err">${esc(s.msg)}</small>`}</span>
-      <span>${Y.trains.get(n) && Y.trains.get(n).state!=='unmatched' ? `<button class="btn" data-act="tracknum-view" data-num="${esc(n)}">View</button>` : ''} <button class="btn" data-act="tracknum-stop" data-num="${esc(n)}">Stop</button></span></li>`).join('');
-    const html = `<p class="note">Live position comes from Yatrain's RailRadar live-status service, polled every 30 s while this tab is open. It reports the <b>current station</b>, not GPS, so the train is drawn at that station.</p>
-      <div class="field"><label for="trackNoIn">Train no.</label><input id="trackNoIn" inputmode="numeric" placeholder="e.g. 90001" autocomplete="off"><button class="iconbtn" data-act="tracknum-go" aria-label="Track">→</button></div>
-      <ol class="stops">${rows || '<li><span></span><span class="note">No trains tracked yet.</span><span></span></li>'}</ol>`;
-    Sheet.open('tracknum', '🚆 Track a train', html, null, keep ? null : false);
+    const sum = Live.summary();
+    const rows = [...Live.watch].map(n => { const t = Live.trains.get(n) || {}, tr = Y.trains.get(n), on = tr && tr.state !== 'unmatched' && t.onMap;
+      return `<li style="--c:var(--accent)"><i></i><span><b>${esc(n)}</b> ${on ? '<span class="tag live">ON MAP</span>' : t.err ? `<br><small class="err">${esc(t.err)}</small>` : '<small>checking…</small>'}${t.name ? `<br><small>${esc(t.name)}</small>` : ''}</span>
+      <span>${on ? `<button class="btn" data-act="tracknum-view" data-num="${esc(n)}">View</button>` : ''} <button class="btn" data-act="tracknum-stop" data-num="${esc(n)}">Stop</button></span></li>`; }).join('');
+    const keyBox = NATIVE ? '' : `<details class="note" ${RR.ok === false ? 'open' : ''}><summary>RailRadar API key (this browser only)</summary>
+      <div class="field" style="margin-top:6px"><label for="rrKey">Key</label><input id="rrKey" type="password" placeholder="rg_…" autocomplete="off" value="${esc(RR.key())}"><button class="iconbtn" data-act="rrkey-save" aria-label="Save key">✓</button></div>
+      <small>Stored only in this browser's local storage. RailRadar recommends keeping keys on a server; in the Yatrain app the key stays in native code.</small></details>`;
+    const html = `<p class="note"><b>${sum.onMap}</b> live trains on the map, found from ${sum.boards} RailRadar station boards. Positions come from GPS shared by passengers on board, and refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
+      <div class="field"><label for="trackNoIn">Train no.</label><input id="trackNoIn" inputmode="numeric" placeholder="e.g. 95220" autocomplete="off"><button class="iconbtn" data-act="tracknum-go" aria-label="Track">→</button></div>
+      <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>${keyBox}`;
+    Sheet.open('tracknum', '🚆 Live trains', html, null, keep ? null : false);
     const inp = $('trackNoIn'); if (inp && typed) inp.value = typed; if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') $('sheetBody').querySelector('[data-act="tracknum-go"]').click(); });
   },
   alert(ctx, keep){
@@ -1375,10 +1668,10 @@ const Views = {
     if (!dest) html = '<p class="err">Choose a destination first.</p>';
     else if (basis === 'journey' && !o) html = '<p class="err">Plan a journey (From → To) or track the train you are on, so an arrival time can be estimated.</p>';
     else {
-      const etaSec = basis === 'train' ? eTrain.sec : o.total*60;
+      const etaSec = basis === 'train' ? eTrain.sec : (o.tt ? Math.max(0, (o.tt.arrive - IST.min())*60) : o.total*60);
       const lead = ctx.lead ?? (Alerts.a ? Alerts.a.lead : 5);
       html = `<p>Destination: <b>${esc(ST[dest].name)}</b></p>
-        <div class="big2"><div><small>Estimated arrival in</small><b>${fmtCd(etaSec)}</b></div><div><small>Based on</small><b style="font-size:14px">${basis==='train' ? `tracking ${esc(t.num)}` : 'journey estimate, starting now'}</b></div></div>
+        <div class="big2"><div><small>Estimated arrival in</small><b>${fmtCd(etaSec)}</b></div><div><small>Based on</small><b style="font-size:14px">${basis==='train' ? `tracking ${esc(t.num)}` : o.tt ? `timetable, ${fmtHM(o.tt.depart)} departure` : 'journey estimate, starting now'}</b></div></div>
         <p style="margin:10px 0 2px"><b>Alert me</b></p>
         <div class="leadopts">${[5,10,15,0].map(m=>`<button data-act="lead" data-m="${m}" aria-pressed="${lead===m}">${m ? m+' min before' : 'At the station'}</button>`).join('')}</div>
         <label class="note" style="display:flex;gap:8px;align-items:center">Custom: <input type="range" min="0" max="30" step="1" value="${lead}" data-act="lead-range" style="flex:1"> <b id="leadVal">${lead} min</b></label>
@@ -1481,9 +1774,10 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'qty+' || act === 'qty-'){ passengers.n = clamp(passengers.n + (act==='qty+'?1:-1), 1, 4); Views.tickets(null, true); }
   else if (act === 'buy') Views.buy(b.dataset.type);
   else if (act === 'open-uts'){ NATIVE.openUts(); }
-  else if (act === 'tracknum-go'){ const v = ($('trackNoIn').value||'').trim(); if (v){ TrackNo.status.set(v, {state:'loading', msg:''}); NATIVE.trackTrainNumber(v); Views.tracknum(null, true); } }
-  else if (act === 'tracknum-stop'){ NATIVE.stopTrackingTrain(b.dataset.num); TrackNo.status.delete(b.dataset.num); store.set('yt-tracked', [...TrackNo.status.keys()]); Views.tracknum(null, true); }
+  else if (act === 'tracknum-go'){ const v = ($('trackNoIn').value || '').trim(); if (!Live.track(v)) b.closest('.sheet-body').insertAdjacentHTML('afterbegin', '<p class="err">Enter a valid train number.</p>'); else { $('trackNoIn').value = ''; Views.tracknum(null, true); } }
+  else if (act === 'tracknum-stop'){ Live.untrack(b.dataset.num); Views.tracknum(null, true); }
   else if (act === 'tracknum-view'){ if (Y.trains.get(b.dataset.num)) Y.selectTrain(b.dataset.num); }
+  else if (act === 'rrkey-save'){ store.set('yt-rr-key', ($('rrKey').value || '').trim()); RR.ok = null; RR.lastError = ''; Live.boards.forEach(x => x.due = 0); Live.tick(); Views.tracknum(null, true); }
   else if (act === 'copy'){ try{ await navigator.clipboard.writeText(b.dataset.text); b.textContent = 'Copied ✓'; }catch{ b.textContent = 'Copy failed'; } }
   else if (act === 'lead'){ Sheet.ctx.lead = +b.dataset.m; Views.alert(Sheet.ctx, true); }
   else if (act === 'alert-train'){ Views.alert({dest: Journey.to, train: num}); }
@@ -1500,7 +1794,7 @@ $('sheetBody').addEventListener('keydown', e => { if ((e.key==='Enter'||e.key===
 document.getElementById('popup').addEventListener('click', e => { const f = e.target.closest('[data-pfrom]'), t = e.target.closest('[data-pto]'); if (f){ Journey.setFrom(f.dataset.pfrom); Y.hidePopup(); if (Journey.to) Views.journey(); } if (t){ Journey.setTo(t.dataset.pto); Y.hidePopup(); } });
 
 /* train selection from the map */
-HK.onTrainSelect = num => { if (num) Views.train(num); else if (Sheet.mode === 'train' || Sheet.mode === 'track') Sheet.close(); };
+HK.onTrainSelect = num => { if (num){ Live.refreshNow(num); Views.train(num); } else if (Sheet.mode === 'train' || Sheet.mode === 'track') Sheet.close(); };
 HK.onFollowOff = () => {};
 let lastSheetRefresh = 0;
 setInterval(() => {
@@ -1515,15 +1809,15 @@ $('swapBtn').onclick = () => Journey.swap();
 $('clearTo').onclick = () => { Journey.to = null; $('inTo').value = ''; Journey.recalc(); if (Sheet.mode === 'journey') Sheet.close(); };
 $('locBtn').onclick = () => useMyLocation(false);
 $('btnLocate').onclick = async () => { await useMyLocation(false); if (Journey.from){ const s = ST[Journey.from]; Y.flyTo(Y.uToK(45), s.x, s.y); } };
-$('btnZoomIn').onclick = () => Y.setCam(Y.cam.k*1.6, Y.cam.cx, Y.cam.cy);
-$('btnZoomOut').onclick = () => Y.setCam(Y.cam.k/1.6, Y.cam.cx, Y.cam.cy);
+$('btnZoomIn').onclick = () => Y.flyTo(Y.cam.k*1.8, Y.cam.cx, Y.cam.cy, 350);
+$('btnZoomOut').onclick = () => Y.flyTo(Y.cam.k/1.8, Y.cam.cx, Y.cam.cy, 350);
 $('btnFit').onclick = () => { const sel = Y.getSelected() && Y.trains.get(Y.getSelected()); if (Sheet.mode === 'track' && sel && sel.wx != null) Y.flyTo(Y.uToK(48), sel.wx, sel.wy); else if (Journey.option) Journey.fit(); else Y.flyTo(1, 365, 515); };
 if (Journey.from) $('inFrom').value = ST[Journey.from] ? ST[Journey.from].name : '';
 const sc = $('searchCard'); const setScH = () => document.documentElement.style.setProperty('--sc-h', sc.offsetHeight+'px'); setScH(); new ResizeObserver(setScH).observe(sc);
 renderCapsules();
 
 /* network state */
-function netState(){ HK.statusExtra = navigator.onLine ? '' : 'Offline: positions are last known and turn grey after 90 s'; Y.refreshStatus(); }
+function netState(){ liveChanged(); }
 addEventListener('online', netState); addEventListener('offline', netState); netState();
 
 /* auto-fill From: only if location permission is already granted, or once on first visit */
@@ -1536,15 +1830,14 @@ addEventListener('online', netState); addEventListener('offline', netState); net
 Alerts.tick();
 
 /* public provider API: swap tracking / fare sources without touching the map */
-if (NATIVE){
-  const b = document.createElement('button'); b.className = 'btn ctl'; b.id = 'btnTrackNo'; b.title = 'Track a train by number'; b.setAttribute('aria-label','Track a train by number'); b.textContent = '🚆';
-  b.onclick = () => Views.tracknum(); $('mapCtrls').insertBefore(b, $('btnFit'));
-  for (const n of store.get('yt-tracked', [])){ TrackNo.status.set(n, {state:'loading', msg:''}); NATIVE.trackTrainNumber(n); }   // resume live tracking
-}
+{ const b = document.createElement('button'); b.className = 'btn ctl'; b.id = 'btnTrackNo'; b.title = 'Live trains'; b.setAttribute('aria-label','Live trains and track a train by number'); b.textContent = '🚆';
+  b.onclick = () => Views.tracknum(); $('mapCtrls').insertBefore(b, $('btnFit')); }
+Live.tick(); liveChanged();
 Object.assign(window.Yatrain, {
   __onNativeLocation(lat, lon, acc, err){ const p = LocationService.pending; if (!p) return; LocationService.pending = null; if (err) p.rej(new Error(err)); else p.res({coords:{latitude:lat, longitude:lon, accuracy:acc}}); },
   __notifPermission(granted){ if (Alerts.a){ Alerts.a.notif = granted ? 'granted' : 'denied'; Alerts.save(); } },
-  __trackingStatus(num, state, msg){ TrackNo.status.set(num, {state, msg}); store.set('yt-tracked', [...TrackNo.status.keys()]); if (Sheet.mode === 'tracknum') Views.tracknum(null, true); },
+  __rr(id, status, body, remMin, remMonth){ const cb = RR.cbs.get(id); if (cb){ RR.cbs.delete(id); cb({status, body, remMin, remMonth}); } },
+  live: Live, railradar: RR, timetable: Timetable,
   handleBack(){ if (!$('alarm').hidden){ $('alarmDismiss').click(); return true; } if (Sheet.stack.length){ Sheet.back(); return true; } if (Sheet.mode){ Sheet.close(); return true; } return false; },
   registerFareProvider: fn => FareService.providers.push(fn),
   plan: (a,b) => Planner.plan(Y.findStation(a), Y.findStation(b)),

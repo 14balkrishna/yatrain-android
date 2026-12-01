@@ -25,9 +25,12 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.yatrain.app.BuildConfig
 import com.yatrain.app.services.local.LocalArrivalAlarms
-import com.yatrain.app.services.local.LocalTrainTracker
 import com.yatrain.app.ui.screens.track.majorStations
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 /**
@@ -35,7 +38,7 @@ import java.util.Locale
  * Exposed to JavaScript as `window.YatrainAndroid`. @JavascriptInterface methods run on a
  * WebView background thread, so anything touching views or permissions hops to the main thread.
  */
-class LocalMapBridge(private val app: Context, scope: CoroutineScope) {
+class LocalMapBridge(private val app: Context, private val scope: CoroutineScope) {
 
     private val main = Handler(Looper.getMainLooper())
     private val gson = Gson()
@@ -46,11 +49,6 @@ class LocalMapBridge(private val app: Context, scope: CoroutineScope) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
-    private val tracker = LocalTrainTracker(
-        scope = scope,
-        onFix = { json -> js("window.Yatrain&&Yatrain.ingest($json)") },
-        onStatus = { n, s, m -> js("window.Yatrain&&Yatrain.__trackingStatus(${q(n)},${q(s)},${q(m)})") }
-    )
 
     private fun q(s: String) = gson.toJson(s)
     fun js(code: String) { main.post { webView?.evaluateJavascript(code, null) } }
@@ -133,19 +131,41 @@ class LocalMapBridge(private val app: Context, scope: CoroutineScope) {
     private fun deliver(l: Location) = js("window.Yatrain&&Yatrain.__onNativeLocation(${l.latitude},${l.longitude},${l.accuracy},null)")
     private fun locationError(msg: String) = js("window.Yatrain&&Yatrain.__onNativeLocation(null,null,null,${q(msg)})")
 
-    // ── live tracking provider ──────────────────────────────────────────────
-    @JavascriptInterface fun trackTrainNumber(number: String) = tracker.start(number)
-    @JavascriptInterface fun stopTrackingTrain(number: String) = tracker.stop(number)
-    @JavascriptInterface fun trackedTrains(): String = gson.toJson(tracker.tracked())
+    // ── live data: RailRadar v1 API (https://api.railradar.in) ───────────────
+    /**
+     * Performs one GET for the map and answers via `Yatrain.__rr(id, status, body, remMin, remMonth)`.
+     * The key stays in native code (BuildConfig.RAILRADAR_KEY); only /v1/ paths on api.railradar.in
+     * are allowed. Separate from TrainAPIService, so the rest of Yatrain is unaffected.
+     */
+    @JavascriptInterface fun railradarRequest(id: String, path: String) {
+        if (!RR_PATH.matches(path)) { js("window.Yatrain&&Yatrain.__rr(${q(id)},400,${q("{\"success\":false,\"error\":{\"code\":\"BAD_PATH\"}}")},null,null)"); return }
+        scope.launch(Dispatchers.IO) {
+            var status = 0; var body = ""; var remMin: String? = null; var remMonth: String? = null
+            try {
+                val c = URL(RR_BASE + path).openConnection() as HttpURLConnection
+                c.connectTimeout = 15_000; c.readTimeout = 20_000
+                c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
+                c.setRequestProperty("Accept", "application/json")
+                status = c.responseCode
+                body = (if (status < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                remMin = c.getHeaderField("X-RateLimit-Remaining-Min"); remMonth = c.getHeaderField("X-RateLimit-Remaining-Month")
+                c.disconnect()
+            } catch (_: Exception) { status = 0 }
+            js("window.Yatrain&&Yatrain.__rr(${q(id)},$status,${q(body)},${remMin?.let(::q) ?: "null"},${remMonth?.let(::q) ?: "null"})")
+        }
+    }
 
     // ── UI state ────────────────────────────────────────────────────────────
     @JavascriptInterface fun setSheetOpen(open: Boolean) { main.post { onSheetOpenChanged?.invoke(open) } }
 
     fun dispose() {
-        tracker.stopAll()
         tts?.shutdown(); tts = null
         webView = null
     }
 
-    companion object { const val UTS_PACKAGE = "com.cris.utsmobile" }
+    companion object {
+        const val UTS_PACKAGE = "com.cris.utsmobile"
+        private const val RR_BASE = "https://api.railradar.in"
+        private val RR_PATH = Regex("^/v1/[A-Za-z0-9/_\\-]+(\\?[A-Za-z0-9=&_.%\\-]*)?$")
+    }
 }
