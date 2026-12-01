@@ -114,7 +114,8 @@ button,input{font:inherit;color:inherit}
     <label><input type="checkbox" data-layer="bg" checked> Water &amp; land</label>
     <label><input type="checkbox" data-layer="tracks" checked> Schematic tracks (deep zoom)</label>
     <label><input type="checkbox" data-layer="stations" checked> Stations &amp; labels</label>
-    <label><input type="checkbox" data-layer="trains" checked> Trains</label>
+    <label><input type="checkbox" data-layer="trains" checked> Trains with live GPS</label>
+    <label><input type="checkbox" id="showNoGps"> Also show trains without GPS <small style="color:var(--muted)">(hollow · station-board position)</small></label>
   </div>
   <input id="search" type="search" placeholder="Find a station…" aria-label="Find a station" autocomplete="off">
   <div id="stnList"></div>
@@ -629,7 +630,7 @@ function ingest(raw){
   const pair = f.pair || (t.route===res.route ? t.pair : null);
   const now = performance.now();
   if (t.route===res.route && t.rr!=null && Math.abs(res.rr - t.rr) < 3){
-    t.rrFrom = t.rr; t.offFrom = t.off ?? 0; t.t0 = now; t.dur = clamp((f.ts - t.last.ts), 600, 20000);
+    t.rrFrom = res.rr; t.offFrom = null; t.t0 = now; t.dur = 1;     // no interpolation: show exactly the reported position
   } else { t.rrFrom = res.rr; t.offFrom = null; t.t0 = now; t.dur = 1; }
   t.hist = (t.route===res.route ? (t.hist||[]) : []).filter(h=>f.ts-h.ts<=180000);
   if (t.hist.length && Math.abs(t.hist[t.hist.length-1].rr-res.rr)>3) t.hist = [];
@@ -664,7 +665,7 @@ function renderTrains(){
     t.rr = t.rrFrom + (t.rrTo - t.rrFrom)*p;
     const tk = trackFor(t); t.trackName = tk.name;
     const off = u < 34 ? tk.off : 0;                            // tracks only exist visually at deep zoom
-    t.off = t.offFrom==null ? off : t.offFrom + (off - t.offFrom)*Math.min(1,p*3);
+    t.off = off;
     const q = pointAt(t.route, t.rr, t.off);
     t.wx = q.x; t.wy = q.y;
     let ang = q.ang*180/Math.PI; if (t.dir==='up') ang += 180;
@@ -688,7 +689,7 @@ function renderTrains(){
     const col = LINES[t.route.line].color, stale = t.state==='stale';      // pointer always wears its line colour
     node.g.style.display='';
     node.g.setAttribute('transform', `translate(${sx.toFixed(1)} ${sy.toFixed(1)}) scale(${sc.toFixed(3)})`);
-    node.halo.setAttribute('fill', col); node.halo.setAttribute('opacity', stale ? .15 : .4); node.body.setAttribute('fill', col); node.arrow.setAttribute('opacity', stale ? .45 : 1); node.dot.setAttribute('opacity', stale ? .45 : 1); node.staleRing.style.display = stale ? '' : 'none';
+    node.halo.setAttribute('fill', col); node.halo.setAttribute('opacity', stale ? .15 : .4); const gps = HK.isGps ? HK.isGps(t) : true; node.body.setAttribute('fill', gps ? col : 'var(--panel)'); node.body.setAttribute('stroke', gps ? 'var(--halo)' : col); node.body.setAttribute('stroke-dasharray', gps ? '' : '3 2'); node.arrow.setAttribute('opacity', stale ? .45 : 1); node.dot.setAttribute('opacity', stale ? .45 : 1); node.staleRing.style.display = stale ? '' : 'none';
     node.arrow.setAttribute('transform', t.dir ? `rotate(${ang.toFixed(1)})` : 'scale(0)');
     node.dot.setAttribute('r', t.dir ? 0 : 5); node.dot.setAttribute('fill', col);
     node.ring.style.display = selected===t.num ? '' : 'none';
@@ -1015,14 +1016,14 @@ const hm = s => { if (!s) return null; const [h,m] = String(s).split(':').map(Nu
 const fmtHM = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
 const RR = {
   base: 'https://api.railradar.in',
-  perMin: clamp(+new URLSearchParams(location.search).get('rrpm') || 6, 1, 25),
+  perMin: clamp(+new URLSearchParams(location.search).get('rrpm') || 12, 1, 25),
   spent: [], remainingMin: null, remainingMonth: null, lastError: '', ok: null,
   cache: new Map(), pending: new Map(), cbs: new Map(), seq: 0, used: 0,
   key(){ return store.get('yt-rr-key', ''); },
   budgetLeft(){
     const now = Date.now(); this.spent = this.spent.filter(t => now - t < 60000);
     let cap = this.perMin;
-    if (this.remainingMonth != null && this.remainingMonth < 1500) cap = Math.min(cap, 2);       // protect the monthly quota
+    if (this.remainingMonth != null) cap = Math.min(cap, this.remainingMonth < 1500 ? 2 : this.remainingMonth < 5000 ? 4 : cap);   // protect the monthly quota
     if (this.remainingMin != null && this.remainingMin < 4) cap = Math.min(cap, this.spent.length);
     return cap - this.spent.length;
   },
@@ -1139,7 +1140,7 @@ const Live = {
   untrack(num){ this.watch.delete(num); store.set('yt-watch', [...this.watch]); const t = this.trains.get(num); if (t && !t.lastSeen){ this.trains.delete(num); Y.removeTrain(num); } },
   refreshNow(num){ const t = this.trains.get(num); if (t && Date.now() - (t.lastFetch || 0) > 20e3) this.fetchTrain(num, true); },
   prune(){ const now = Date.now(); for (const [n,t] of this.trains) if (!this.watch.has(n) && now - (t.lastSeen || 0) > 40*60e3 && now - (t.lastFetch || 0) > 10*60e3){ this.trains.delete(n); Y.removeTrain(n); } },
-  summary(){ const onMap = [...this.trains.values()].filter(t => t.onMap).length; return {onMap, known:this.trains.size, boards:[...this.boards.values()].filter(b => b.ok).length}; }
+  summary(){ const all = [...Y.trains.values()].filter(t => t.provider === 'RailRadar' && t.state !== 'unmatched'), gps = all.filter(t => HK.isGps(t)).length; const onMap = all.length; return {onMap, gps, noGps:onMap - gps, known:this.trains.size, boards:[...this.boards.values()].filter(b => b.ok).length}; }
 };
 for (const n of Live.watch) Live.trains.set(n, {num:n, due:Date.now(), lastFetch:0});
 
@@ -1187,7 +1188,7 @@ function liveChanged(){
   liveTimer = setTimeout(() => {
     const s = Live.summary();
     HK.statusExtra = (navigator.onLine ? '' : 'Offline: positions are last known · ') +
-      (RR.ok === false ? RR.lastError : `RailRadar live: ${s.onMap} trains on map` + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
+      (RR.ok === false ? RR.lastError : `RailRadar live GPS: ${s.gps} trains` + (s.noGps ? ` (+${s.noGps} without GPS${showNoGps ? '' : ', hidden'})` : '') + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
     Y.refreshStatus();
     if (Sheet.mode === 'tracknum') Views.tracknum(null, true);
   }, 300);
@@ -1257,7 +1258,11 @@ document.querySelectorAll('#morePop input').forEach(cb => cb.onchange = () => { 
 document.addEventListener('pointerdown', e => { if (!$('morePop').hidden && !e.target.closest('#morePop,#capMore')) $('morePop').hidden = true; });
 HK.lineAlpha = r => (LineService.active(GROUP[r.line]) ? 1 : 0.15) * (Journey.option ? 0.4 : 1);
 HK.stationAlpha = st => { let a = [...st.lines].some(l => LineService.active(GROUP[l])) ? 1 : 0.3; if (Journey.option && !Journey.stations.has(st.id)) a = Math.min(a, 0.5); return a; };
-HK.trainHidden = t => !LineService.active(GROUP[t.route.line]);
+const isGps = t => t.provider === 'RailRadar' ? t.trackingMode === 'real-time' : t.mode === 'GPS';
+HK.isGps = isGps;
+let showNoGps = store.get('yt-show-nogps', false);
+HK.trainHidden = t => !LineService.active(GROUP[t.route.line]) || (!showNoGps && !isGps(t));
+{ const cb = $('showNoGps'); cb.checked = showNoGps; cb.addEventListener('change', () => { showNoGps = cb.checked; store.set('yt-show-nogps', showNoGps); Y.requestRender(); liveChanged(); }); }
 
 /* ═══ StationSearchService ═══ */
 const ALIASES = {}; for (const [a,id] of Y.ALIAS) (ALIASES[id] ||= []).push(a);
@@ -1663,7 +1668,7 @@ const Views = {
     const keyBox = NATIVE ? '' : `<details class="note" ${RR.ok === false ? 'open' : ''}><summary>RailRadar API key (this browser only)</summary>
       <div class="field" style="margin-top:6px"><label for="rrKey">Key</label><input id="rrKey" type="password" placeholder="rg_…" autocomplete="off" value="${esc(RR.key())}"><button class="iconbtn" data-act="rrkey-save" aria-label="Save key">✓</button></div>
       <small>Stored only in this browser's local storage. RailRadar recommends keeping keys on a server; in the Yatrain app the key stays in native code.</small></details>`;
-    const html = `<p class="note"><b>${sum.onMap}</b> live trains on the map, found from ${sum.boards} RailRadar station boards. Positions come from GPS shared by passengers on board, and refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
+    const html = `<p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains RailRadar has no GPS for (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} RailRadar station boards. RailRadar only has GPS when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
       <div class="field"><label for="trackNoIn">Train no.</label><input id="trackNoIn" inputmode="numeric" placeholder="e.g. 95220" autocomplete="off"><button class="iconbtn" data-act="tracknum-go" aria-label="Track">→</button></div>
       <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>${keyBox}`;
     Sheet.open('tracknum', '🚆 Live trains', html, null, keep ? null : false);
