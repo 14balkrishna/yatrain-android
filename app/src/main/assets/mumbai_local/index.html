@@ -1047,6 +1047,14 @@ const RR = {
   started: Date.now(), spent: [], remainingMin: null, remainingMonth: null, lastError: '', ok: null,
   cache: new Map(), pending: new Map(), cbs: new Map(), seq: 0, used: 0,
   key(){ return this.clean(window.YATRAIN_RAILRADAR_KEY || ''); },
+  mask(k){ return k.length <= 10 ? `${k.length} characters` : `${k.slice(0,5)}…${k.slice(-3)}, ${k.length} characters`; },
+  keyProblem(){                                                  // explain a 401 for the key in railradar-config.js
+    const raw = String(window.YATRAIN_RAILRADAR_KEY || ''), k = this.key();
+    if (/PASTE_YOUR_RAILRADAR_KEY_HERE/i.test(raw)) return 'railradar-config.js still has the placeholder: replace PASTE_YOUR_RAILRADAR_KEY_HERE with your RailRadar key';
+    if (/[^\x21-\x7e]/.test(k)) return `The key in railradar-config.js contains unusual characters (${this.mask(k)}). Paste it again as plain text`;
+    if (!/^rg_/i.test(k)) return `The key in railradar-config.js (${this.mask(k)}) doesn't start with "rg_", so it isn't a key for api.railradar.in. The RAILRADAR_KEY in Yatrain's secrets.properties was for the old railradar.trainman.in service and won't work here`;
+    return `RailRadar rejected the key in railradar-config.js (${this.mask(k)}, 401). Check it matches your RailRadar dashboard, isn't cut off, and hasn't been regenerated`;
+  },
   clean(k){ return String(k || '').replace(/^\s*(authorization|x-api-key)\s*:\s*/i, '').replace(/^\s*bearer\s+/i, '').replace(/["'`\s]/g, ''); },
   budgetLeft(){
     const now = Date.now(); this.spent = this.spent.filter(t => now - t < 60000);
@@ -1070,7 +1078,8 @@ const RR = {
         const where = NATIVE ? "the app's RAILRADAR_KEY (secrets.properties)" : 'the key in railradar-config.js';
         this.lastError = status === 403 ? `RailRadar says the plan for ${where} is inactive or the key was revoked (403)`
           : (!NATIVE && !this.key()) ? 'No RailRadar API key in railradar-config.js (put it next to index.html)'
-          : `RailRadar rejected ${where} (401). Copy the key again from your RailRadar dashboard; it must be for api.railradar.in`;
+          : NATIVE ? `RailRadar rejected ${where} (401). Use the key from your RailRadar dashboard for api.railradar.in.`
+          : this.keyProblem();
         throw new Error(this.lastError); }
       if (status === 429){ this.remainingMin = 0; throw Object.assign(new Error(this.lastError = 'RailRadar rate limit reached; slowing down'), {budget:true}); }
       if (!j || j.success === false){ const code = j && j.error && j.error.code; throw Object.assign(new Error(code || ('HTTP ' + status)), {status, code}); }
