@@ -865,7 +865,15 @@ window.__ready = true;
 .ac-empty{padding:10px;color:var(--muted);font-size:13px}
 #fromHint{font-size:12px;color:var(--muted);margin:-2px 2px 6px;min-height:0}
 #fromHint:empty{display:none}
-#capsules{display:flex;gap:6px;flex-wrap:wrap}
+#capRow{display:flex;align-items:center;gap:4px}
+#capsules{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;padding:1px 0;-webkit-overflow-scrolling:touch}
+#capsules::-webkit-scrollbar{display:none}
+.cap{flex:none}
+#scToggle{flex:none;border:1px solid var(--line);background:var(--panel2);width:36px;height:36px}
+#scSummary{display:flex;align-items:center;gap:8px;width:100%;border:1px solid var(--line);background:var(--panel2);border-radius:12px;padding:8px 12px;margin-bottom:6px;cursor:pointer;font-weight:700;font-size:14px;text-align:left;min-height:40px}
+#scSummary span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scSummary[hidden],#scFields[hidden]{display:none!important}
+@media (max-width:480px){ .capTxt{display:none} .cap{padding:3px} .cap b{width:30px;height:30px;font-size:14px} #capsules{gap:8px} }
 .cap{--c:#888;display:flex;align-items:center;gap:6px;border:2px solid var(--c);background:var(--panel);border-radius:999px;padding:3px 11px 3px 3px;cursor:pointer;font-weight:700;font-size:13px;min-height:36px;color:var(--text)}
 .cap b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--c);color:#fff;font-size:13px}
 .cap[aria-pressed="true"]{background:var(--c);color:#fff} .cap[aria-pressed="true"] b{background:#fff;color:var(--c)}
@@ -936,6 +944,8 @@ window.__ready = true;
 </style>
 
 <div id="searchCard" class="chip" role="search">
+  <button id="scSummary" type="button" hidden aria-label="Show journey search"><span id="scSumText"></span><span aria-hidden="true">▾</span></button>
+  <div id="scFields">
   <div class="field" id="fFrom">
     <label for="inFrom">From</label>
     <input id="inFrom" placeholder="Your station" autocomplete="off" aria-autocomplete="list">
@@ -948,13 +958,14 @@ window.__ready = true;
     <button class="iconbtn" id="clearTo" title="Clear destination" aria-label="Clear destination">×</button>
   </div>
   <div id="fromHint" role="status"></div>
-  <div id="capsules" role="toolbar" aria-label="Filter railway lines">
-    <button class="cap" data-g="W" aria-pressed="false"><b>W</b>Western</button>
-    <button class="cap" data-g="C" aria-pressed="false"><b>C</b>Central</button>
-    <button class="cap" data-g="H" aria-pressed="false"><b>H</b>Harbour</button>
-    <button class="cap" id="capMore" aria-pressed="false" aria-expanded="false"><b>+</b>More</button>
-    <button class="cap" id="capAll" hidden>Show all</button>
   </div>
+  <div id="capRow"><div id="capsules" role="toolbar" aria-label="Filter railway lines">
+    <button class="cap" data-g="W" aria-pressed="false" aria-label="Western line" title="Western line"><b>W</b><span class="capTxt">Western</span></button>
+    <button class="cap" data-g="C" aria-pressed="false" aria-label="Central line" title="Central line"><b>C</b><span class="capTxt">Central</span></button>
+    <button class="cap" data-g="H" aria-pressed="false" aria-label="Harbour line" title="Harbour line"><b>H</b><span class="capTxt">Harbour</span></button>
+    <button class="cap" id="capMore" aria-pressed="false" aria-expanded="false" aria-label="More lines: Trans-Harbour, Vasai–Diva" title="More lines"><b>+</b><span class="capTxt">More</span></button>
+    <button class="cap" id="capAll" hidden>Show all</button>
+  </div><button id="scToggle" class="iconbtn" type="button" aria-expanded="true" aria-controls="scFields" title="Hide search" aria-label="Hide journey search">▴</button></div>
 </div>
 <div id="morePop" class="panel" hidden>
   <label><input type="checkbox" data-g="TH"> <span class="dots"><i style="background:#f5a623"></i></span> Trans-Harbour</label>
@@ -1452,8 +1463,8 @@ const gJ = document.getElementById('gJourney'), gPins = document.getElementById(
 const Journey = {
   from: store.get('yt-from', null), to: null, opts: [], sel: 0, err: null, stations: new Set(), paths: [], onboard: null,
   get option(){ return this.opts[this.sel] || null; },
-  setFrom(id){ this.from = id; if (id) store.set('yt-from', id); $('inFrom').value = id ? ST[id].name : ''; this.recalc(); },
-  setTo(id){ this.to = id; $('inTo').value = id ? ST[id].name : ''; this.recalc(); },
+  setFrom(id){ setTimeout(() => SearchCard.refresh()); this.from = id; if (id) store.set('yt-from', id); $('inFrom').value = id ? ST[id].name : ''; this.recalc(); },
+  setTo(id){ setTimeout(() => SearchCard.refresh()); this.to = id; $('inTo').value = id ? ST[id].name : ''; this.recalc(); },
   swap(){ [this.from, this.to] = [this.to, this.from]; $('inFrom').value = this.from ? ST[this.from].name : ''; $('inTo').value = this.to ? ST[this.to].name : ''; if (this.from) store.set('yt-from', this.from); this.recalc(); },
   recalc(){
     this.err = null; this.opts = []; this.sel = 0;
@@ -1804,7 +1815,7 @@ setInterval(() => {
 
 /* ═══ search box, location, controls ═══ */
 attachAutocomplete($('inFrom'), id => Journey.setFrom(id));
-attachAutocomplete($('inTo'), id => { Journey.setTo(id); });
+attachAutocomplete($('inTo'), id => { Journey.setTo(id); if (innerWidth < 700) SearchCard.set(true, false); });   // phones: give the map room once a destination is set
 $('swapBtn').onclick = () => Journey.swap();
 $('clearTo').onclick = () => { Journey.to = null; $('inTo').value = ''; Journey.recalc(); if (Sheet.mode === 'journey') Sheet.close(); };
 $('locBtn').onclick = () => useMyLocation(false);
@@ -1813,6 +1824,20 @@ $('btnZoomIn').onclick = () => Y.flyTo(Y.cam.k*1.8, Y.cam.cx, Y.cam.cy, 350);
 $('btnZoomOut').onclick = () => Y.flyTo(Y.cam.k/1.8, Y.cam.cx, Y.cam.cy, 350);
 $('btnFit').onclick = () => { const sel = Y.getSelected() && Y.trains.get(Y.getSelected()); if (Sheet.mode === 'track' && sel && sel.wx != null) Y.flyTo(Y.uToK(48), sel.wx, sel.wy); else if (Journey.option) Journey.fit(); else Y.flyTo(1, 365, 515); };
 if (Journey.from) $('inFrom').value = ST[Journey.from] ? ST[Journey.from].name : '';
+const SearchCard = {
+  collapsed: false,
+  summary(){ const f = Journey.from ? ST[Journey.from].name : 'Your station', t = Journey.to ? ST[Journey.to].name : 'Where to?'; return `${f} → ${t}`; },
+  set(c, remember = true){
+    this.collapsed = c; $('scFields').hidden = c; $('scSummary').hidden = !c; $('scSumText').textContent = this.summary();
+    const b = $('scToggle'); b.textContent = c ? '▾' : '▴'; b.setAttribute('aria-expanded', String(!c));
+    b.title = c ? 'Show search' : 'Hide search'; b.setAttribute('aria-label', c ? 'Show journey search' : 'Hide journey search');
+    if (remember) store.set('yt-search-collapsed', c);
+  },
+  refresh(){ if (this.collapsed) $('scSumText').textContent = this.summary(); }
+};
+$('scToggle').onclick = () => SearchCard.set(!SearchCard.collapsed);
+$('scSummary').onclick = () => { SearchCard.set(false); $('inTo').focus(); };
+SearchCard.set(store.get('yt-search-collapsed', false), false);
 const sc = $('searchCard'); const setScH = () => document.documentElement.style.setProperty('--sc-h', sc.offsetHeight+'px'); setScH(); new ResizeObserver(setScH).observe(sc);
 renderCapsules();
 
