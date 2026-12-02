@@ -808,12 +808,18 @@ function endPtr(e){
   ptrs.delete(e.pointerId); if (ptrs.size<2) pinch = null;
   if (ptrs.size===1){ const [p] = [...ptrs.values()]; drag = {x:p[0], y:p[1], cx:cam.cx, cy:cam.cy}; }
   if (!ptrs.size){ drag = null; svg.classList.remove('dragging');
-    if (downAt && e.type==='pointerup' && Math.hypot(e.clientX-downAt.x, e.clientY-downAt.y) < 6) handleTap(downAt.target); downAt = null; }
+    if (downAt && e.type==='pointerup' && Math.hypot(e.clientX-downAt.x, e.clientY-downAt.y) < 6) handleTap(downAt.target, e.clientX, e.clientY); downAt = null; }
 }
 svg.addEventListener('pointerup', endPtr); svg.addEventListener('pointercancel', endPtr);
-function handleTap(target){
+function handleTap(target, x, y){
+  // a station *name* lying on the highlighted route shouldn't swallow taps meant for the route
+  if (target && target.classList && target.classList.contains('lbl') && x != null){
+    const under = document.elementsFromPoint(x, y).find(el => el.closest && el.closest('[data-leg]'));
+    if (under && HK.onLegTap){ hidePopup(); HK.onLegTap(+under.closest('[data-leg]').dataset.leg); return; }
+  }
   const tg = target.closest && target.closest('[data-trn]'); if (tg){ hidePopup(); selectTrain(tg.dataset.trn); return; }
   const sg = target.closest && target.closest('[data-stn]'); if (sg){ showStation(sg.dataset.stn); return; }
+  const lg = target.closest && target.closest('[data-leg]'); if (lg && HK.onLegTap){ hidePopup(); HK.onLegTap(+lg.dataset.leg); return; }
   hidePopup();
 }
 svg.addEventListener('dblclick', e => { const r = svg.getBoundingClientRect(); anim = null; zoomAround(cam.k*2, e.clientX-r.left, e.clientY-r.top); });
@@ -957,6 +963,8 @@ window.__ready = true;
 .you-pulse{transform-box:fill-box;transform-origin:center;animation:youPulse 1.8s ease-out infinite}
 .you{cursor:pointer}
 @media (prefers-reduced-motion:reduce){ .you-pulse{animation:none} }
+.rowctas{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}.rowctas .btn{min-height:34px;padding:5px 10px;font-size:13px}
+.rowmsg{display:block}
 #alarm{position:fixed;inset:0;z-index:50;background:rgba(10,15,25,.72);display:grid;place-items:center;padding:16px}
 .alarm-card{background:var(--panel);border-radius:22px;padding:26px 22px;max-width:420px;width:100%;text-align:center;box-shadow:var(--shadow);border:3px solid var(--warn)}
 .alarm-card h2{margin:6px 0;font-size:24px} .alarm-card p{color:var(--muted)}
@@ -965,6 +973,7 @@ window.__ready = true;
 .jflow{animation:flow 1.1s linear infinite} @keyframes flow{to{stroke-dashoffset:-24}}
 @media (prefers-reduced-motion:reduce){ .jflow,.alarm-icon{animation:none} }
 .popbtns{display:flex;gap:6px;margin-top:8px} .popbtns .btn{min-height:32px;padding:5px 10px;font-size:13px}
+.pin{pointer-events:none}                       /* A / B / ⇄ markers never block taps on the route below */
 .pin text{font-weight:900;font-size:11px;fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none}
 </style>
 
@@ -1573,7 +1582,7 @@ const Tracking = {
   },
   upcoming(t, max=12){ if (!t.dir) return []; const ids = t.route.ids, out = []; const start = this.status(t).next; if (!start) return out; let k = ids.indexOf(start); const step = t.dir==='down' ? 1 : -1; while (k >= 0 && k < ids.length && out.length < max){ out.push(ids[k]); k += step; } return out; }
 };
-const stateTag = t => t.state==='live' ? '<span class="tag live">LIVE</span>' : t.state==='stale' ? '<span class="tag stale">STALE</span>' : '<span class="tag unmatched">NOT PLACED</span>';
+const stateTag = t => t.provider === 'RailRadar' && t.trackingMode && !['real-time','station board'].includes(t.trackingMode) ? '<span class="tag stale">NOT LIVE YET</span>' : t.state==='live' ? '<span class="tag live">LIVE</span>' : t.state==='stale' ? '<span class="tag stale">STALE</span>' : '<span class="tag unmatched">NOT PLACED</span>';
 const etaText = e => !e ? '—' : e.stale ? 'unknown (stale data)' : e.at ? 'at station now' : e.passed ? 'passed' : '~' + fmtMin(e.sec/60);
 
 /* ═══ FareCalculationService + TicketBookingService (pluggable providers, no invented fares) ═══ */
@@ -1606,14 +1615,14 @@ const Journey = {
   setTo(id){ setTimeout(() => SearchCard.refresh()); this.to = id; $('inTo').value = id ? ST[id].name : ''; this.recalc(); },
   swap(){ [this.from, this.to] = [this.to, this.from]; $('inFrom').value = this.from ? ST[this.from].name : ''; $('inTo').value = this.to ? ST[this.to].name : ''; if (this.from) store.set('yt-from', this.from); this.recalc(); },
   recalc(){
-    this.err = null; this.opts = []; this.sel = 0;
+    this.err = null; this.opts = []; this.sel = 0; this.userPicked = false;
     if (this.from && this.to){ const res = Planner.plan(this.from, this.to); if (res.error) this.err = res.error; else { this.opts = res.opts; this.enrich(); } }
     this.draw();
     if (['tickets','buy','alert'].includes(Sheet.mode)) Sheet.refresh();
     else if (this.to && !['train','track'].includes(Sheet.mode)) Views.journey();
     else if (Sheet.mode === 'journey') Views.journey();
   },
-  select(i){ this.sel = i; this.draw(); Views.journey(null, true); },
+  select(i){ this.sel = i; this.userPicked = true; this.draw(); Views.journey(null, true); },
   ttState: '', ttError: '',
   async enrich(){
     const key = this.from + '>' + this.to, opts = this.opts; this.ttState = 'loading'; this.ttError = '';
@@ -1630,7 +1639,7 @@ const Journey = {
       opts.forEach((o,i) => { o.reasons = []; if (o.tt && o.tt.total <= minT) o.reasons.push('earliest arrival'); if (o.changes === minC) o.reasons.push(o.changes ? 'fewest changes' : 'no change');
         o.kind = i === 0 ? 'Recommended' : o.changes === minC && o.changes < opts[0].changes ? 'Fewest changes' : o.tt && o.tt.total <= minT ? 'Fastest' : 'Alternative';
         if (i && o.tt && opts[0].tt && !o.reasons.length) o.reasons.push(`arrives ${o.tt.arrive - opts[0].tt.arrive} min later`); });
-      this.sel = Math.max(0, opts.findIndex(o => o.sig === selSig)); if (!selSig) this.sel = 0;
+      this.sel = this.userPicked ? Math.max(0, opts.findIndex(o => o.sig === selSig)) : 0;   // follow the recommendation unless you picked a route yourself
       this.draw();
     }
     if (Sheet.mode === 'journey') Views.journey(null, true); else if (Sheet.mode === 'alert') Sheet.refresh();
@@ -1638,13 +1647,14 @@ const Journey = {
   draw(){
     gJ.textContent = ''; this.paths = [];
     const o = this.option; this.stations = new Set(o ? o.legs.flatMap(l=>l.stops) : []);
-    if (o) for (const L of o.legs){
+    if (o) o.legs.forEach((L, li) => {
       const pts = []; for (const e of L.edges){ const P = Y.routeLine(e.r, 0); if (!pts.length) pts.push(P[e.i]); pts.push(P[e.j]); }
       const d = Y.dPath(pts), col = SVC[L.svc].color;
       this.paths.push([Y.el('path',{d, fill:'none', stroke:'var(--halo)', 'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}, gJ), 7]);
       this.paths.push([Y.el('path',{d, fill:'none', stroke:col, 'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}, gJ), 3]);
       this.paths.push([Y.el('path',{d, fill:'none', stroke:'#fff', 'stroke-dasharray':'3 9', 'stroke-linecap':'round', class:'jflow', opacity:.9,'vector-effect':'non-scaling-stroke'}, gJ), -0.45]);
-    }
+      this.paths.push([Y.el('path',{d, fill:'none', stroke:'rgba(0,0,0,0)', 'pointer-events':'stroke', 'data-leg':li, style:'cursor:pointer', 'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke', role:'button', 'aria-label':`Leg ${li+1}: ${SVC[L.svc].name} ${ST[L.from].name} to ${ST[L.to].name}`}, gJ), 22]);   // finger-sized tap target
+    });
     Y.requestRender();
   },
   fit(){
@@ -1691,7 +1701,7 @@ const Sheet = {
   mode: null, ctx: null, stack: [],
   open(mode, title, html, ctx, push){
     if (push && this.mode && this.mode !== mode) this.stack.push({mode:this.mode, ctx:this.ctx}); else if (push === false) this.stack = [];
-    this.mode = mode; this.ctx = ctx || null;
+    this.mode = mode; this.ctx = ctx ?? null;
     $('sheetTitle').innerHTML = title; $('sheetBody').innerHTML = html;
     $('sheetBack').hidden = !this.stack.length;
     const s = $('sheet'); s.hidden = false; s.classList.remove('collapsed'); $('sheetMin').textContent = '▾';
@@ -1806,6 +1816,29 @@ const Views = {
       <div class="ctas">${NATIVE ? '<button class="btn primary big" data-act="open-uts">Open UTS app</button>' : `<a class="btn primary big" href="${BOOKING.uts.web}" target="_blank" rel="noopener" data-act="handoff">Open UTS</a>`}<a class="btn" href="${BOOKING.uts.play}" target="_blank" rel="noopener">UTS on Google Play</a><button class="btn" data-act="copy" data-text="${esc(summary)}">Copy details</button></div>`;
     Sheet.open('buy', 'Buy ticket', html, type, true);
   },
+  leg(i, keep){
+    const o = Journey.option; if (!o || !o.legs[i]) { Sheet.close(); return; }
+    const L = o.legs[i], g = o.tt && o.tt.legs[i], col = SVC[L.svc].color, last = i === o.legs.length - 1;
+    const sameLeg = t => t.route && t.state !== 'unmatched' && t.route.ids.includes(L.from) && t.route.ids.includes(L.to) && t.dir === L.dir;
+    // trains for this leg: RailRadar timetable departures, plus any train already live on this stretch
+    const rows = []; const seen = new Set();
+    if (g) for (const x of g.next){ rows.push({num:x.n, name:x.name, dep:x.dep, arr:x.dep + x.dur, kind:x.kind, ac:x.ac}); seen.add(x.n); }
+    for (const t of Y.trains.values()) if (!seen.has(t.num) && sameLeg(t)){ const e = Tracking.etaTo(t, L.from); if (e && !e.passed) rows.push({num:t.num, name:t.name || t.dest || '', live:true}); }
+    const liveTxt = n => { const t = Y.trains.get(n); if (!t || !t.route || t.state === 'unmatched') return '';
+      const st = Tracking.status(t), e = Tracking.etaTo(t, L.from);
+      return `<span class="tag live">LIVE</span> ${esc(st.current)}${t.delay > 0 ? ` · <span class="err">+${Math.round(t.delay)} min</span>` : ''}${e && !e.passed && !e.at ? ` · reaches ${esc(ST[L.from].name)} ${etaText(e)}` : e && e.at ? ` · at ${esc(ST[L.from].name)} now` : ''}`; };
+    const list = rows.map(r => `<li style="--c:${col}"><i></i><span><b>${esc(r.num)}</b> ${esc(r.name || '')}<br>
+        <small>${r.dep != null ? `${fmtHM(r.dep)} ${esc(ST[L.from].name)} → ${fmtHM(r.arr)} ${esc(ST[L.to].name)}` : 'running now'}${r.kind ? ' · ' + r.kind : ''}${r.ac ? ' · AC' : ''}</small>
+        ${liveTxt(r.num) ? `<br><small>${liveTxt(r.num)}</small>` : ''}
+        <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="leg-buy">Buy Ticket</button><button class="btn" data-act="leg-alert" data-num="${esc(r.num)}" data-dest="${L.to}" data-arr="${r.arr ?? ''}">🔔 Set Alert</button></span>
+        <small class="rowmsg" data-msg="${esc(r.num)}"></small></span><span></span></li>`).join('');
+    const html = `<p style="margin:2px 0 6px"><span class="pill" style="background:${col};color:#fff">${SVC[L.svc].name}</span> <b>${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}</b> · ${L.edges.length} stop${L.edges.length > 1 ? 's' : ''} · towards ${esc(L.towards)}</p>
+      ${last ? '' : `<p class="note">Then change to the ${SVC[o.legs[i+1].svc].name} line at <b>${esc(ST[L.to].name)}</b>.</p>`}
+      <ol class="stops">${list || `<li><span></span><span class="note">${Journey.ttState === 'loading' ? 'Loading the RailRadar timetable…' : 'No trains listed for this stretch right now.'}</span><span></span></li>`}</ol>
+      <p class="note">Times from RailRadar's timetable; live status where RailRadar is tracking the train. One ticket covers your whole journey${o.legs.length > 1 ? ' including changes' : ''}.</p>
+      <div class="ctas"><button class="btn" data-act="leg-buy">Buy Ticket</button><button class="btn" data-act="leg-alert" data-dest="${L.to}" data-arr="${g ? g.pick.depAbs + g.dur : ''}">🔔 Alert before ${esc(ST[L.to].name)}</button><button class="btn" data-act="show-route">Whole route</button></div>`;
+    Sheet.open('leg', `Leg ${i+1} of ${o.legs.length} · ${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}`, html, i, keep ? null : true);
+  },
   tracknum(_, keep){
     const typed = $('trackNoIn') ? $('trackNoIn').value : '';
     const sum = Live.summary();
@@ -1845,12 +1878,12 @@ const Views = {
     const o = Journey.option;
     let html = '';
     if (!dest) html = '<p class="err">Choose a destination first.</p>';
-    else if (basis === 'journey' && !o) html = '<p class="err">Plan a journey (From → To) or track the train you are on, so an arrival time can be estimated.</p>';
+    else if (basis === 'journey' && !o && ctx.ttArr == null) html = '<p class="err">Plan a journey (From → To) or track the train you are on, so an arrival time can be estimated.</p>';
     else {
-      const etaSec = basis === 'train' ? eTrain.sec : (o.tt ? Math.max(0, (o.tt.arrive - IST.min())*60) : o.total*60);
+      const etaSec = basis === 'train' ? eTrain.sec : ctx.ttArr != null ? Math.max(0, (ctx.ttArr - IST.min())*60) : (o.tt ? Math.max(0, (o.tt.arrive - IST.min())*60) : o.total*60);
       const lead = ctx.lead ?? (Alerts.a ? Alerts.a.lead : 5);
       html = `<p>Destination: <b>${esc(ST[dest].name)}</b></p>
-        <div class="big2"><div><small>Estimated arrival in</small><b>${fmtCd(etaSec)}</b></div><div><small>Based on</small><b style="font-size:14px">${basis==='train' ? `tracking ${esc(t.num)}` : o.tt ? `timetable, ${fmtHM(o.tt.depart)} departure` : 'journey estimate, starting now'}</b></div></div>
+        <div class="big2"><div><small>Estimated arrival in</small><b>${fmtCd(etaSec)}</b></div><div><small>Based on</small><b style="font-size:14px">${basis==='train' ? `tracking ${esc(t.num)}` : ctx.ttArr != null ? `timetable: ${esc(ctx.ttTrain || 'train')} arrives ${fmtHM(ctx.ttArr)}` : o.tt ? `timetable, ${fmtHM(o.tt.depart)} departure` : 'journey estimate, starting now'}</b></div></div>
         <p style="margin:10px 0 2px"><b>Alert me</b></p>
         <div class="leadopts">${[5,10,15,0].map(m=>`<button data-act="lead" data-m="${m}" aria-pressed="${lead===m}">${m ? m+' min before' : 'At the station'}</button>`).join('')}</div>
         <label class="note" style="display:flex;gap:8px;align-items:center">Custom: <input type="range" min="0" max="30" step="1" value="${lead}" data-act="lead-range" style="flex:1"> <b id="leadVal">${lead} min</b></label>
@@ -1955,6 +1988,17 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'open-uts'){ NATIVE.openUts(); }
   else if (act === 'tracknum-go'){ const v = ($('trackNoIn').value || '').trim(); if (!Live.track(v)) b.closest('.sheet-body').insertAdjacentHTML('afterbegin', '<p class="err">Enter a valid train number.</p>'); else { $('trackNoIn').value = ''; Views.tracknum(null, true); } }
   else if (act === 'tracknum-stop'){ Live.untrack(b.dataset.num); Views.tracknum(null, true); }
+  else if (act === 'leg-buy') Views.tickets();
+  else if (act === 'leg-alert'){ const n = b.dataset.num, t = n && Y.trains.get(n), arr = b.dataset.arr ? +b.dataset.arr : null;
+    Views.alert({dest:b.dataset.dest, train: t && t.route && t.state !== 'unmatched' ? n : null, ttArr: arr, ttTrain: n || null}); }
+  else if (act === 'leg-track'){ const n = b.dataset.num, t = Y.trains.get(n);
+    if (t && t.route && t.state !== 'unmatched'){ Y.setFollow(true); if (t.wx != null) Y.flyTo(Y.uToK(48), t.wx, t.wy, 900); Y.selectTrain(n); Views.track(n); }
+    else { const msg = $('sheetBody').querySelector(`[data-msg="${CSS.escape(n)}"]`); if (msg) msg.textContent = 'Getting live position from RailRadar…';
+      Live.track(n); let tries = 0;
+      const poll = setInterval(() => { const tt = Y.trains.get(n), lt = Live.trains.get(n);
+        if (tt && tt.route && tt.state !== 'unmatched'){ clearInterval(poll); Y.setFollow(true); if (tt.wx != null) Y.flyTo(Y.uToK(48), tt.wx, tt.wy, 900); Y.selectTrain(n); Views.track(n); }
+        else if (++tries > 12 || (lt && lt.err)){ clearInterval(poll); const m = $('sheetBody').querySelector(`[data-msg="${CSS.escape(n)}"]`);
+          if (m) m.innerHTML = `<span class="err">${esc(lt && lt.err ? lt.err : 'No live position yet')}.</span> It's being watched and will appear on the map when RailRadar reports it (🚆 panel).`; } }, 700); } }
   else if (act === 'tracknum-view'){ if (Y.trains.get(b.dataset.num)) Y.selectTrain(b.dataset.num); }
   else if (act === 'rrkey-save'){
     const v = RR.clean($('rrKey').value); if (!v){ RR.keyTest = '<p class="err">Paste your key first.</p>'; Views.tracknum(null, true); return; }
@@ -1983,11 +2027,13 @@ $('sheetBody').addEventListener('keydown', e => { if ((e.key==='Enter'||e.key===
 document.getElementById('popup').addEventListener('click', e => { const f = e.target.closest('[data-pfrom]'), t = e.target.closest('[data-pto]'); if (f){ Journey.setFrom(f.dataset.pfrom); Y.hidePopup(); if (Journey.to) Views.journey(); } if (t){ Journey.setTo(t.dataset.pto); Y.hidePopup(); } });
 
 /* train selection from the map */
+HK.onLegTap = i => Views.leg(i);
 HK.onTrainSelect = num => { if (num){ Live.refreshNow(num); Views.train(num); } else if (Sheet.mode === 'train' || Sheet.mode === 'track') Sheet.close(); };
 HK.onFollowOff = () => {};
 let lastSheetRefresh = 0;
 setInterval(() => {
   if (Sheet.mode === 'track' && !$('sheet').classList.contains('collapsed')) Views.track(Sheet.ctx, true);
+  else if (Sheet.mode === 'leg' && !$('sheet').classList.contains('collapsed') && Date.now() % 5000 < 1000 && !document.activeElement.closest('#sheetBody')) Views.leg(Sheet.ctx, true);
   else if (Sheet.mode === 'train' && Date.now()-lastSheetRefresh > 2000){ lastSheetRefresh = Date.now(); if (Y.trains.has(Sheet.ctx)) Views.train(Sheet.ctx, true); }
 }, 1000);
 
