@@ -1448,10 +1448,10 @@ const You = {
     } else this.onErr('This browser cannot share location');
   },
   stop(){ clearInterval(this.timer); if (this.wid != null) navigator.geolocation.clearWatch(this.wid); this.watching = false; },
-  onFix(lat, lon, acc){ const first = !this.place; this.fix = {lat, lon, acc, at:Date.now()}; this.err = ''; if (/Location|location/.test($('fromHint').textContent)) $('fromHint').textContent = ''; this.place = placeUser(lat, lon); Y.requestRender();
+  onFix(lat, lon, acc){ setTimeout(() => { if (Sheet.mode === 'mytime') Views.mytime(null, true); }); const first = !this.place; this.fix = {lat, lon, acc, at:Date.now()}; this.err = ''; if (/Location|location/.test($('fromHint').textContent)) $('fromHint').textContent = ''; this.place = placeUser(lat, lon); Y.requestRender();
     if (first && this.flyOnFirst){ this.flyOnFirst = false; Y.flyTo(Y.uToK(50), this.place.wx, this.place.wy); }
     if (!Journey.from && this.place) Journey.setFrom(this.place.near); },
-  onErr(msg){ this.err = msg; if (/denied/i.test(msg)) this.stop(); $('fromHint').textContent = msg + '. Type your station instead.'; Y.requestRender(); },
+  onErr(msg){ setTimeout(() => { if (Sheet.mode === 'mytime') Views.mytime(null, true); }); this.err = msg; if (/denied/i.test(msg)) this.stop(); $('fromHint').textContent = msg + '. Type your station instead.'; Y.requestRender(); },
   label(){ const p = this.place; if (!p) return 'You'; return p.at ? `You · at ${ST[p.at].name}` : p.far ? `You · ${p.km.toFixed(1)} km from ${ST[p.near].name}` : `You · near ${ST[p.near].name}`; }
 };
 function placeUser(lat, lon){
@@ -1627,6 +1627,7 @@ const Journey = {
     else if (this.to && !['train','track'].includes(Sheet.mode)) Views.journey();
     else if (Sheet.mode === 'journey') Views.journey();
   },
+  clear(){ this.to = null; $('inTo').value = ''; this.opts = []; this.err = null; this.sel = 0; this.draw(); Sheet.close(); if (typeof SearchCard !== 'undefined') SearchCard.refresh(); },
   select(i){ this.sel = i; this.userPicked = true; this.draw(); Views.journey(null, true); },
   ttState: '', ttError: '',
   async enrich(){
@@ -1751,7 +1752,7 @@ const Views = {
         const nt = Assistant.nextTrain(o);
         html += `<p class="note"><b>Next tracked train:</b> ${nt ? `${esc(nt.t.num)} reaches ${esc(ST[o.legs[0].from].name)} in ${etaText(nt.eta)}` : 'none reporting live on this leg right now.'}</p>`;
         html += `<p class="note"><b>How this was chosen:</b> ${o.tt ? `each route is timed with the next real departures from RailRadar's timetable (local trains only), including the wait at each change; ranked by arrival time + ${CFG.DISCOMFORT_PER_CHANGE} min per change.` : `rule-based estimate (~${CFG.STOP_MIN} min per stop, or station distance at ${CFG.KMH} km/h) until the timetable loads.`} Platform numbers appear in a train's live status when RailRadar reports them.</p>`;
-        html += `<div class="ctas"><button class="btn primary big" data-act="show-route">Show Route</button><button class="btn" data-act="tickets">Tickets</button><button class="btn" data-act="alert">🔔 Arrival alert</button></div>`;
+        html += `<div class="ctas"><button class="btn primary big" data-act="show-route">Show Route</button><button class="btn" data-act="tickets">Tickets</button><button class="btn" data-act="alert">🔔 Arrival alert</button><button class="btn" data-act="mytime">📍 Time to my Location</button></div>`;
       }
     }
     Sheet.open('journey', Journey.to && Journey.from ? `${esc(ST[Journey.from].name)} → ${esc(ST[Journey.to].name)}` : 'Plan a journey', html, null, keep ? null : false);
@@ -1841,8 +1842,43 @@ const Views = {
       ${last ? '' : `<p class="note">Then change to the ${SVC[o.legs[i+1].svc].name} line at <b>${esc(ST[L.to].name)}</b>.</p>`}
       <ol class="stops">${list || `<li><span></span><span class="note">${Journey.ttState === 'loading' ? 'Loading the RailRadar timetable…' : 'No trains listed for this stretch right now.'}</span><span></span></li>`}</ol>
       <p class="note">Times from RailRadar's timetable; live status where RailRadar is tracking the train. One ticket covers your whole journey${o.legs.length > 1 ? ' including changes' : ''}.</p>
-      <div class="ctas"><button class="btn" data-act="leg-buy">Buy Ticket</button><button class="btn" data-act="leg-alert" data-dest="${L.to}" data-arr="${g ? g.pick.depAbs + g.dur : ''}">🔔 Alert before ${esc(ST[L.to].name)}</button><button class="btn" data-act="show-route">Whole route</button></div>`;
+      <div class="ctas"><button class="btn" data-act="leg-buy">Buy Ticket</button><button class="btn" data-act="leg-alert" data-dest="${L.to}" data-arr="${g ? g.pick.depAbs + g.dur : ''}">🔔 Alert before ${esc(ST[L.to].name)}</button><button class="btn" data-act="show-route">Complete Route</button><button class="btn" data-act="clear-route">Clear Route</button></div>`;
     Sheet.open('leg', `Leg ${i+1} of ${o.legs.length} · ${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}`, html, i, keep ? null : true);
+  },
+  mytime(_, keep){
+    const p = typeof You !== 'undefined' && You.place;
+    if (!p){
+      if (!You.watching) You.start();
+      const html = You.err ? `<p class="err">${esc(You.err)}.</p><p class="note">Allow location access, or set your From station, to see when trains reach you.</p>`
+                           : '<p class="note">Finding your location…</p>';
+      Sheet.open('mytime', '📍 Time to my Location', html, null, keep ? null : true); return;
+    }
+    const sid = p.at || p.near, sname = ST[sid].name, o = Journey.option, leg0 = o && o.legs[0];
+    const where = p.at ? `You're at <b>${esc(sname)}</b>` : p.far ? `You're ${p.km.toFixed(1)} km from <b>${esc(sname)}</b>, the nearest station`
+      : `You're ~${Math.round(p.km*1000)} m from <b>${esc(sname)}</b> (about ${Math.max(1, Math.round(p.km/5*60))} min walk)`;
+    // trains heading to your station: live positions first, then RailRadar's live board for your station
+    const rows = new Map(), now = Date.now();
+    for (const t of Y.trains.values()){
+      if (!t.route || t.state === 'unmatched' || (HK.trainHidden && HK.trainHidden(t) && !(t.nearUntil))) continue;
+      const e = Tracking.etaTo(t, sid); if (!e || e.passed || e.stale || e.sec == null) continue;
+      rows.set(t.num, {num:t.num, name:t.name || '', sec:e.at ? 0 : e.sec, line:t.route.line, dir:t.dir, live:true, basis:e.basis, delay:t.delay, ac:t.ac});
+    }
+    if (Live.nearStation === sid) for (const x of Live.nearList){
+      if (rows.has(x.num) || x.type === 'departed' || !x.when) continue;
+      const tr = Y.trains.get(x.num);
+      rows.set(x.num, {num:x.num, name:x.name, sec:Math.max(0, (x.when - now)/1000), line:tr && tr.route ? tr.route.line : null, live:false, basis:'RailRadar live board', delay:x.delay, platform:x.platform, ac:x.ac, at:x.type === 'at-station'});
+    }
+    const onRoute = r => leg0 && leg0.from === sid && r.line && SERVICE[r.line] === leg0.svc && (!r.dir || r.dir === leg0.dir);
+    const list = [...rows.values()].sort((a,b) => a.sec - b.sec).slice(0, 8);
+    const first = list[0];
+    const big = first ? `<div class="big2"><div><small>Next train reaches ${esc(sname)}</small><b>${first.at || first.sec < 30 ? 'now' : fmtMin(first.sec/60)}</b></div><div><small>Train</small><b style="font-size:15px">${esc(first.num)}${first.live ? ' <span class="tag live">LIVE</span>' : ''}</b></div></div>` : '';
+    const html = `<p>${where}.</p>${big}
+      <ol class="stops">${list.map(r => `<li style="--c:${r.line ? LINES[r.line].color : 'var(--muted)'}"><i></i><span><b>${esc(r.num)}</b> ${esc(r.name)}${r.ac ? ' · AC' : ''}${onRoute(r) ? ' <span class="tag you">ON YOUR ROUTE</span>' : ''}<br>
+          <small>${r.at || r.sec < 30 ? '<b>at / arriving now</b>' : 'reaches you in <b>' + fmtMin(r.sec/60) + '</b>'}${r.platform ? ' · PF ' + esc(r.platform) : ''}${r.delay > 0 ? ` · <span class="err">+${Math.round(r.delay)} min</span>` : ''} · ${r.live ? 'live' : 'board'} (${esc(r.basis)})</small>
+          <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="mytime-alert" data-num="${esc(r.num)}" data-st="${sid}" data-sec="${Math.round(r.sec)}">🔔 Alert</button></span><small class="rowmsg" data-msg="${esc(r.num)}"></small></span><span></span></li>`).join('')
+        || '<li><span></span><span class="note">No trains due at your station in the next 15 minutes, per RailRadar.</span><span></span></li>'}</ol>
+      <p class="note">Uses your live location and RailRadar (live train positions + your station's live board, refreshed every minute). Times are RailRadar's expected times with the current delay.</p>`;
+    Sheet.open('mytime', '📍 Time to my Location', html, null, keep ? null : true);
   },
   tracknum(_, keep){
     const typed = $('trackNoIn') ? $('trackNoIn').value : '';
@@ -2014,6 +2050,10 @@ $('sheetBody').addEventListener('click', async e => {
   const act = b.dataset.act, num = b.dataset.num;
   if (act === 'opt') Journey.select(+b.dataset.i);
   else if (act === 'show-route'){ Journey.fit(); if (!isDesktop()) Sheet.toggle(); }
+  else if (act === 'clear-route'){ Journey.clear(); }
+  else if (act === 'mytime'){ if (!You.watching) You.start(); Views.mytime(); }
+  else if (act === 'mytime-alert'){ const n = b.dataset.num, t = Y.trains.get(n), live = t && t.route && t.state !== 'unmatched';
+    Views.alert({kind:'board', boardId:b.dataset.st, train:n, ttDep: live ? null : IST.min() + Math.round(+b.dataset.sec/60)}); }
   else if (act === 'tickets') Views.tickets();
   else if (act === 'alert') Views.alert({dest: Journey.to});
   else if (act === 'track'){ Y.setFollow(true); const t = Y.trains.get(num); if (t && t.wx != null) Y.flyTo(Y.uToK(48), t.wx, t.wy, 900); Views.track(num); }
@@ -2076,6 +2116,7 @@ HK.onFollowOff = () => {};
 let lastSheetRefresh = 0;
 setInterval(() => {
   if (Sheet.mode === 'track' && !$('sheet').classList.contains('collapsed')) Views.track(Sheet.ctx, true);
+  else if (Sheet.mode === 'mytime' && !$('sheet').classList.contains('collapsed') && Date.now() % 5000 < 1000 && !document.activeElement.closest('#sheetBody')) Views.mytime(null, true);
   else if (Sheet.mode === 'leg' && !$('sheet').classList.contains('collapsed') && Date.now() % 5000 < 1000 && !document.activeElement.closest('#sheetBody')) Views.leg(Sheet.ctx, true);
   else if (Sheet.mode === 'train' && Date.now()-lastSheetRefresh > 2000){ lastSheetRefresh = Date.now(); if (Y.trains.has(Sheet.ctx)) Views.train(Sheet.ctx, true); }
 }, 1000);
