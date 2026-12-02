@@ -437,8 +437,10 @@ function levelName(u){
 }
 function setCam(k, cx, cy){
   cam.k = clamp(k, 0.8, KMAX);
-  const pad = 200/S();
-  cam.cx = clamp(cx, WORLD.x-pad, WORLD.x+WORLD.w+pad); cam.cy = clamp(cy, WORLD.y-pad, WORLD.y+WORLD.h+pad);
+  // Free pan: any part of the map (incl. a route corner) can be dragged to any spot on screen,
+  // e.g. above the bottom sheet or below the search card; only keep ~48px of map in view.
+  const s = S(), padX = (W/2-60)/s, padY = (H/2-60+Math.abs(cam.cyOffset||0))/s;
+  cam.cx = clamp(cx, WORLD.x-padX, WORLD.x+WORLD.w+padX); cam.cy = clamp(cy, WORLD.y-padY, WORLD.y+WORLD.h+padY);
   needRender = true;
 }
 function zoomAround(k, sx, sy){ const [wx,wy] = toWorld(sx,sy); const k2 = clamp(k,0.8,KMAX); setCam(k2, wx-(sx-W/2)/(S0*k2), wy-(sy-H/2-cam.cyOffset)/(S0*k2)); }
@@ -856,8 +858,16 @@ if (h.length===3 && h.every(isFinite)) setCam(uToK(h[0]), h[1], h[2]); else setC
 applyTheme(theme);
 function ensureGeo(){ if (geo) return Promise.resolve(); if (!geoLoading) geoLoading = loadGeo().catch(e=>{ geoLoading = null; throw e; }); return geoLoading; }
 function fitWorld(x0,y0,x1,y1,inset=0){
-  const k = clamp(Math.min((W-inset-40)/((x1-x0+30)*S0), (H-230)/((y1-y0+30)*S0)), 1, KMAX);
-  flyTo(k, (x0+x1)/2 - (inset/2)/(S0*k), (y0+y1)/2);
+  // Frame the box inside the part of the screen not covered by the search card (top) or the bottom sheet (phones).
+  const vis = el => { const e = document.getElementById(el); return e && !e.hidden && e.offsetParent !== null ? e.getBoundingClientRect() : null; };
+  const r = svg.getBoundingClientRect(); let top = 64, bot = 96;
+  const card = vis('searchCard') || vis('search-card'); if (card && card.bottom < r.top + H*0.6) top = Math.max(top, card.bottom - r.top + 12);
+  const sh = vis('sheet'); if (sh && !inset && sh.top > r.top + 80) bot = Math.max(bot, r.bottom - sh.top + 12);
+  const rail = inset ? 0 : 64;                         // right-hand control buttons
+  const vw = W-inset-rail-40, vh = Math.max(120, H-top-bot); inset += rail;
+  const k = clamp(Math.min(vw/((x1-x0+30)*S0), vh/((y1-y0+30)*S0)), 1, KMAX), s = S0*k;
+  const sy = top + vh/2;                               // screen y where the box centre should land
+  flyTo(k, (x0+x1)/2 - (inset/2)/s, (y0+y1)/2 - (sy - H/2 - cam.cyOffset)/s);
 }
 window.__YT = {gxyOf:(lon,lat)=>gxy(lon,lat), RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
   getSelected:()=>selected, setFollow:v=>{ follow = v; needRender = true; }, requestRender:()=>{ needRender = true; }, ensureGeo, getGeo:()=>geo,
@@ -2049,7 +2059,7 @@ $('sheetBody').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act, num = b.dataset.num;
   if (act === 'opt') Journey.select(+b.dataset.i);
-  else if (act === 'show-route'){ Journey.fit(); if (!isDesktop()) Sheet.toggle(); }
+  else if (act === 'show-route'){ if (!isDesktop() && !$('sheet').classList.contains('collapsed')) Sheet.toggle(); Journey.fit(); }
   else if (act === 'clear-route'){ Journey.clear(); }
   else if (act === 'mytime'){ if (!You.watching) You.start(); Views.mytime(); }
   else if (act === 'mytime-alert'){ const n = b.dataset.num, t = Y.trains.get(n), live = t && t.route && t.state !== 'unmatched';
