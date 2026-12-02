@@ -88,10 +88,11 @@ class LocalMapBridge(private val app: Context, private val scope: CoroutineScope
     // ── arrival alarms ──────────────────────────────────────────────────────
     @JavascriptInterface fun scheduleArrivalAlert(json: String): String = try {
         val o = JsonParser.parseString(json).asJsonObject
-        LocalArrivalAlarms.schedule(app, o["id"].asString, o["station"].asString, o["lead"].asInt, o["basis"].asString, o["trigger"].asLong)
+        LocalArrivalAlarms.schedule(app, o["id"].asString, o["station"].asString, o["lead"].asInt, o["basis"].asString, o["trigger"].asLong,
+            o["kind"]?.asString ?: "alight", o["train"]?.asString ?: "")
     } catch (e: Exception) { "error: ${e.message}" }
 
-    @JavascriptInterface fun cancelArrivalAlert() = LocalArrivalAlarms.cancel(app)
+    @JavascriptInterface fun cancelArrivalAlert(kind: String) = LocalArrivalAlarms.cancel(app, kind.ifBlank { "alight" })
     @JavascriptInterface fun claimAlertFire(id: String): Boolean = LocalArrivalAlarms.claim(app, id)
     @JavascriptInterface fun notificationsAllowed(): Boolean = NotificationManagerCompat.from(app).areNotificationsEnabled()
     @JavascriptInterface fun requestNotifications() { main.post { requestNotificationPermission?.invoke() ?: onNotificationPermissionResult(notificationsAllowed()) } }

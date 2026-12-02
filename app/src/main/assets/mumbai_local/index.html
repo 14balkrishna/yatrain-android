@@ -956,6 +956,7 @@ window.__ready = true;
 .leadopts button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:transparent}
 .err{color:var(--err);font-weight:650}
 #alertChip{position:absolute;z-index:8;left:50%;transform:translateX(-50%);top:12px;display:flex;gap:8px;align-items:center;padding:6px 8px 6px 12px;font-size:13px;font-weight:650;max-width:calc(100% - 24px)}
+#alertChip{flex-direction:column;align-items:stretch}.alrow{display:flex;gap:8px;align-items:center}.alrow span{flex:1;min-width:0}
 #alertChip button{border:0;background:var(--panel2);border-radius:8px;padding:5px 9px;cursor:pointer;font-weight:700}
 @media (max-width:899px){ #alertChip{top:calc(var(--sc-h,170px) + 22px);left:12px;right:64px;transform:none} }
 @media (min-width:900px) and (max-width:1180px){ #alertChip{left:auto;right:64px;transform:none;top:auto;bottom:140px} }
@@ -1561,8 +1562,12 @@ const Tracking = {
   rate(t){ const h = t.hist || []; if (h.length < 2) return null; const a = h[0], b = h[h.length-1], dt = (b.ts-a.ts)/1000; if (dt < 20) return null; const r = Math.abs(b.rr-a.rr)/dt; return r > 0.0005 ? r : null; },
   etaTo(t, id){
     if (!t.route || !t.dir) return null;
-    const idx = t.route.ids.indexOf(id); if (idx < 0) return null;
+    const idx = t.route.ids.indexOf(id);
     if (t.state === 'stale') return {sec:null, stale:true, basis:'stale data'};
+    if (idx < 0){                                                 // beyond where the map's drawn route ends (e.g. Turbhe → Vashi branch): RailRadar's own expected time
+      if (t.sched && t.sched[id]){ const sec = (t.sched[id] - Date.now())/1000; return sec < -60 ? {sec:0, passed:true, basis:'tracking'} : {sec:Math.max(0, sec), basis:'RailRadar timetable + live delay'}; }
+      return null;
+    }
     const delta = t.dir === 'down' ? idx - t.rrTo : t.rrTo - idx;
     if (Math.abs(delta) < 0.03) return {sec:0, at:true, basis:'tracking'};
     if (delta < 0) return {sec:0, passed:true, basis:'tracking'};
@@ -1767,7 +1772,7 @@ const Views = {
       <dt>Tracking</dt><dd>${esc(s.mode)}${t.state==='stale'?' · <span class="err">stale, position not updating</span>':''}${t.ambiguous?' · line ambiguous':''}</dd>
       <dt>Track</dt><dd>${esc(t.trackName || '—')}</dd></dl>
       ${s.nextEta && s.nextEta.basis ? `<p class="note">ETAs are estimates from ${esc(s.nextEta.basis)}.</p>` : ''}
-      <div class="ctas"><button class="btn primary big" data-act="track" data-num="${esc(num)}">TRACK</button><button class="btn big" data-act="buy-from-train" data-num="${esc(num)}">BUY TICKET</button><button class="btn big" data-act="plan-from-train" data-num="${esc(num)}">PLAN JOURNEY</button></div>`;
+      <div class="ctas"><button class="btn primary big" data-act="track" data-num="${esc(num)}">TRACK</button><button class="btn big" data-act="alert-train" data-num="${esc(num)}">🔔 ALERT</button><button class="btn big" data-act="buy-from-train" data-num="${esc(num)}">BUY TICKET</button><button class="btn big" data-act="plan-from-train" data-num="${esc(num)}">PLAN JOURNEY</button></div>`;
     Sheet.open('train', `Train ${esc(num)} ${stateTag(t)}`, html, num, keep ? null : false);
   },
   track(num, keep){
@@ -1783,7 +1788,7 @@ const Views = {
       ${t.state==='stale' ? '<p class="err">Tracking is stale. The train is held at its last known position, and the ETAs are not updating.</p>' : ''}
       <p class="note">ETAs are estimates from ${esc((eTo||eFrom||s.nextEta||{}).basis || 'observed movement')}.</p>
       <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" data-act="onboard" data-num="${esc(num)}" ${onboard?'checked':''}> I’m on this train (journey mode)</label>
-      <div class="ctas">${Journey.to && eTo && !eTo.passed ? `<button class="btn primary" data-act="alert-train" data-num="${esc(num)}">🔔 Alert before ${esc(ST[Journey.to].name)}</button>` : ''}<button class="btn" data-act="buy-from-train" data-num="${esc(num)}">Buy ticket</button><button class="btn" data-act="plan-from-train" data-num="${esc(num)}">Plan journey</button></div>`;
+      <div class="ctas"><button class="btn primary" data-act="alert-train" data-num="${esc(num)}">🔔 Alert</button><button class="btn" data-act="buy-from-train" data-num="${esc(num)}">Buy ticket</button><button class="btn" data-act="plan-from-train" data-num="${esc(num)}">Plan journey</button></div>`;
     if (Sheet.mode === 'track' && Sheet.ctx === num && keep){ $('sheetBody').innerHTML = html; $('sheetTitle').innerHTML = `Tracking ${esc(num)} ${stateTag(t)}`; }
     else Sheet.open('track', `Tracking ${esc(num)} ${stateTag(t)}`, html, num, true);
   },
@@ -1830,7 +1835,7 @@ const Views = {
     const list = rows.map(r => `<li style="--c:${col}"><i></i><span><b>${esc(r.num)}</b> ${esc(r.name || '')}<br>
         <small>${r.dep != null ? `${fmtHM(r.dep)} ${esc(ST[L.from].name)} → ${fmtHM(r.arr)} ${esc(ST[L.to].name)}` : 'running now'}${r.kind ? ' · ' + r.kind : ''}${r.ac ? ' · AC' : ''}</small>
         ${liveTxt(r.num) ? `<br><small>${liveTxt(r.num)}</small>` : ''}
-        <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="leg-buy">Buy Ticket</button><button class="btn" data-act="leg-alert" data-num="${esc(r.num)}" data-dest="${L.to}" data-arr="${r.arr ?? ''}">🔔 Set Alert</button></span>
+        <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="leg-buy">Buy Ticket</button><button class="btn" data-act="leg-alert" data-num="${esc(r.num)}" data-from="${L.from}" data-dest="${L.to}" data-dep="${r.dep ?? ''}" data-arr="${r.arr ?? ''}" data-first="${i === 0 ? 1 : ''}">🔔 Set Alert</button></span>
         <small class="rowmsg" data-msg="${esc(r.num)}"></small></span><span></span></li>`).join('');
     const html = `<p style="margin:2px 0 6px"><span class="pill" style="background:${col};color:#fff">${SVC[L.svc].name}</span> <b>${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}</b> · ${L.edges.length} stop${L.edges.length > 1 ? 's' : ''} · towards ${esc(L.towards)}</p>
       ${last ? '' : `<p class="note">Then change to the ${SVC[o.legs[i+1].svc].name} line at <b>${esc(ST[L.to].name)}</b>.</p>`}
@@ -1871,99 +1876,135 @@ const Views = {
     const inp = $('trackNoIn'); if (inp && typed) inp.value = typed; if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') $('sheetBody').querySelector('[data-act="tracknum-go"]').click(); });
   },
   alert(ctx, keep){
-    ctx = ctx || {}; const dest = ctx.dest || Journey.to;
+    ctx = ctx || {};
     const t = ctx.train ? Y.trains.get(ctx.train) : (Journey.onboard ? Y.trains.get(Journey.onboard) : null);
-    const eTrain = t && dest ? Tracking.etaTo(t, dest) : null;
-    const basis = eTrain && !eTrain.passed && !eTrain.stale ? 'train' : 'journey';
-    const o = Journey.option;
-    let html = '';
-    if (!dest) html = '<p class="err">Choose a destination first.</p>';
-    else if (basis === 'journey' && !o && ctx.ttArr == null) html = '<p class="err">Plan a journey (From → To) or track the train you are on, so an arrival time can be estimated.</p>';
-    else {
-      const etaSec = basis === 'train' ? eTrain.sec : ctx.ttArr != null ? Math.max(0, (ctx.ttArr - IST.min())*60) : (o.tt ? Math.max(0, (o.tt.arrive - IST.min())*60) : o.total*60);
-      const lead = ctx.lead ?? (Alerts.a ? Alerts.a.lead : 5);
-      html = `<p>Destination: <b>${esc(ST[dest].name)}</b></p>
-        <div class="big2"><div><small>Estimated arrival in</small><b>${fmtCd(etaSec)}</b></div><div><small>Based on</small><b style="font-size:14px">${basis==='train' ? `tracking ${esc(t.num)}` : ctx.ttArr != null ? `timetable: ${esc(ctx.ttTrain || 'train')} arrives ${fmtHM(ctx.ttArr)}` : o.tt ? `timetable, ${fmtHM(o.tt.depart)} departure` : 'journey estimate, starting now'}</b></div></div>
-        <p style="margin:10px 0 2px"><b>Alert me</b></p>
-        <div class="leadopts">${[5,10,15,0].map(m=>`<button data-act="lead" data-m="${m}" aria-pressed="${lead===m}">${m ? m+' min before' : 'At the station'}</button>`).join('')}</div>
-        <label class="note" style="display:flex;gap:8px;align-items:center">Custom: <input type="range" min="0" max="30" step="1" value="${lead}" data-act="lead-range" style="flex:1"> <b id="leadVal">${lead} min</b></label>
-        <p class="note">${basis==='train' ? 'The alarm follows the train’s reported progress, and re-times itself if the train runs late. If tracking goes stale, the alarm pauses and says so.' : '<b>Timer-based estimate.</b> This does not prove the train has arrived. For a tracking-based alarm, open a train → TRACK → “I’m on this train”.'} Alarms need this page open. Phones may pause background tabs.</p>
-        <div class="ctas"><button class="btn primary big" data-act="alert-save" data-dest="${dest}" data-basis="${basis}" data-train="${t?esc(t.num):''}" data-eta="${Math.round(etaSec)}">${Alerts.a ? 'Update alert' : 'Set Arrival Alert'}</button>${Alerts.a ? '<button class="btn" data-act="alert-cancel">Cancel alert</button>' : ''}</div>`;
-      ctx.lead = lead;
+    const live = !!(t && t.route && t.state !== 'unmatched');
+    const boardId = ctx.boardId || Journey.from, alightId = ctx.dest || Journey.to, o = Journey.option;
+    if (!ctx.kind){                                               // default: your station if the train is still coming to it
+      const eb = live && boardId ? Tracking.etaTo(t, boardId) : null;
+      ctx.kind = (eb && !eb.passed && !eb.stale) || ctx.ttDep != null ? 'board' : 'alight';
     }
-    Sheet.open('alert', '🔔 Arrival alert', html, ctx, keep ? null : true);
+    const kind = ctx.kind, target = kind === 'board' ? boardId : alightId, tname = ctx.train || (t && t.num) || '';
+    const tabs = `<div class="leadopts" role="tablist" style="margin-top:0">
+      <button data-act="alert-kind" data-k="board" aria-pressed="${kind === 'board'}">🚉 Train reaches my station<br><small>${boardId ? 'From: ' + esc(ST[boardId].name) : 'From not set'}</small></button>
+      <button data-act="alert-kind" data-k="alight" aria-pressed="${kind === 'alight'}">🏁 Before my destination<br><small>${alightId ? 'To: ' + esc(ST[alightId].name) : 'To not set'}</small></button></div>`;
+    let html = tabs, etaSec = null, basis = null, basisTxt = '', warn = '';
+    if (!target) html += `<p class="err">${kind === 'board' ? 'Set your From station first (search box, or ⌖ for your location).' : 'Set your destination in “Travel to” first.'}</p>`;
+    else {
+      if (live){ const e = Tracking.etaTo(t, target);
+        if (e && !e.passed && !e.stale){ basis = 'train'; etaSec = e.sec; basisTxt = `live tracking of ${esc(t.num)}`; }
+        else if (e && e.passed) warn = `${esc(t.num)} has already passed ${esc(ST[target].name)}.`;
+        else if (e && e.stale) warn = `Tracking for ${esc(t.num)} is stale right now.`;
+        else warn = `${esc(t.num)} doesn't reach ${esc(ST[target].name)} on its current route.`; }
+      if (basis == null){                                         // timetable when the train isn't tracked live
+        const tt = kind === 'board' ? (ctx.ttDep ?? (o && o.tt && o.legs[0].from === target ? o.tt.legs[0].pick.depAbs : null))
+                                    : (ctx.ttArr ?? (o && o.tt && o.legs[o.legs.length-1].to === target ? o.tt.arrive : null));
+        if (tt != null){ basis = 'timetable'; etaSec = Math.max(0, (tt - IST.min())*60); basisTxt = `timetable${tname ? ': ' + esc(tname) : ''} ${kind === 'board' ? 'at' : 'arrives'} ${esc(ST[target].name)} ${fmtHM(tt)}`; }
+        else if (kind === 'alight' && o){ basis = 'journey'; etaSec = o.total*60; basisTxt = 'journey estimate, starting now'; }
+      }
+      if (basis == null) html += `<p class="err">${warn || ''} ${kind === 'board' ? 'Pick a train (tap a train icon, or a leg of your route) so its arrival at your station can be timed.' : 'Plan a journey or pick a train so the arrival can be timed.'}</p>`;
+      else {
+        const prev = Alerts.byKind(kind), lead = ctx.lead ?? (prev ? prev.lead : 5);
+        html += `${warn ? `<p class="note err">${warn} Using the timetable instead.</p>` : ''}
+          <p>${kind === 'board' ? 'Train ' + (tname ? `<b>${esc(tname)}</b> ` : '') + 'reaching' : 'Arriving at'} <b>${esc(ST[target].name)}</b></p>
+          <div class="big2"><div><small>${kind === 'board' ? 'Reaches your station in' : 'Estimated arrival in'}</small><b>${fmtCd(etaSec)}</b></div><div><small>Based on</small><b style="font-size:14px">${basisTxt}</b></div></div>
+          <p style="margin:10px 0 2px"><b>Alert me</b></p>
+          <div class="leadopts">${[5,10,15,0].map(m => `<button data-act="lead" data-m="${m}" aria-pressed="${lead === m}">${m ? m + ' min before' : kind === 'board' ? 'When it arrives' : 'At the station'}</button>`).join('')}</div>
+          <label class="note" style="display:flex;gap:8px;align-items:center">Custom: <input type="range" min="0" max="30" step="1" value="${lead}" data-act="lead-range" style="flex:1"> <b id="leadVal">${lead} min</b></label>
+          <p class="note">${basis === 'train' ? 'Follows the train’s live position and re-times itself if it runs late. If tracking goes stale, the alarm pauses and says so.' : '<b>Timetable/timer estimate</b>: not proof the train is there. Tap the train icon once it’s live for a tracking-based alarm.'} Alarms need this page open (the Yatrain app also alarms in the background).</p>
+          <div class="ctas"><button class="btn primary big" data-act="alert-save" data-kind="${kind}" data-dest="${target}" data-basis="${basis}" data-train="${esc(tname)}" data-eta="${Math.round(etaSec)}">${prev ? 'Update alert' : 'Set alert'}</button>${prev ? '<button class="btn" data-act="alert-cancel" data-kind="' + kind + '">Cancel this alert</button>' : ''}</div>`;
+        ctx.lead = lead;
+      }
+    }
+    Sheet.open('alert', kind === 'board' ? '🔔 Boarding alert' : '🔔 Arrival alert', html, ctx, keep ? null : true);
   }
 };
 
-/* ═══ ArrivalAlertService ═══ */
+/* ═══ ArrivalAlertService: up to one boarding alert ("train reaches my station") and one destination alert ═══ */
 const Alerts = {
-  a: store.get('yt-alert-v1', null), audio: null, beeper: null,
-  save(){ this.a ? store.set('yt-alert-v1', this.a) : store.del('yt-alert-v1'); },
+  list: (() => { const v2 = store.get('yt-alerts-v2', null); if (Array.isArray(v2)) return v2; const v1 = store.get('yt-alert-v1', null); return v1 ? [{...v1, kind:'alight', id:String(v1.created)}] : []; })(),
+  audio: null, beeper: null, firing: null,
+  get a(){ return this.list[0] || null; },                       // first alert (kept for older callers)
+  byKind(k){ return this.list.find(x => x.kind === k) || null; },
+  save(){ store.set('yt-alerts-v2', this.list); store.del('yt-alert-v1'); },
   unlockAudio(){ try{ this.audio = this.audio || new (window.AudioContext||window.webkitAudioContext)(); this.audio.resume(); }catch{} },
-  async create({dest, lead, basis, train, etaSec}){
+  async create({kind = 'alight', dest, lead, basis, train, etaSec}){
     this.unlockAudio();
     let perm = 'unsupported';
     if (NATIVE){ perm = NATIVE.notificationsAllowed() ? 'granted' : 'requested'; if (perm === 'requested') NATIVE.requestNotifications(); }
     else if ('Notification' in window){ perm = Notification.permission; if (perm === 'default') try{ perm = await Notification.requestPermission(); }catch{} }
-    this.a = {dest, lead, basis, train: train || null, target: basis === 'journey' ? Date.now() + etaSec*1000 : null, created: Date.now(), fired: false, notif: perm};
-    this.save(); this.tick();
+    this.list = this.list.filter(x => x.kind !== kind);           // replaces any alert of the same kind: never two of a kind
+    const a = {id:String(Date.now()), kind, dest, lead, basis, train: train || null, target: basis === 'train' ? null : Date.now() + etaSec*1000, created: Date.now(), fired: false, notif: perm};
+    this.list.push(a); this.save(); this.tick();
     return perm;
   },
-  cancel(){ this.a = null; this.save(); this.stopAlarm(); this.renderChip(null); if (NATIVE) NATIVE.cancelArrivalAlert(); },
-  eta(){
-    const a = this.a; if (!a) return null;
+  cancel(id){
+    const gone = id ? this.list.filter(x => x.id === id || x.kind === id) : [...this.list];
+    for (const x of gone){ if (NATIVE) NATIVE.cancelArrivalAlert(x.kind); if (this.firing === x.id) this.stopAlarm(); }
+    this.list = this.list.filter(x => !gone.includes(x)); this.save(); this.renderChip();
+  },
+  eta(a = this.list[0]){
+    if (!a) return null;
     if (a.basis === 'train'){
       const t = Y.trains.get(a.train);
       if (!t || !t.route) return {sec:null, why:'train stopped reporting'};
       if (t.state === 'stale') return {sec:null, why:'tracking stale, alarm paused'};
-      const e = Tracking.etaTo(t, a.dest); if (!e) return {sec:null, why:'destination not ahead on this train'};
-      return {sec: e.sec, arrived: !!(e.at || e.passed), basis: e.basis};
+      const e = Tracking.etaTo(t, a.dest); if (!e) return {sec:null, why:'station not ahead on this train'};
+      return {sec:e.sec, arrived:!!(e.at || e.passed), basis:e.basis};
     }
-    return {sec: (a.target - Date.now())/1000, basis:'timer estimate'};
+    return {sec:(a.target - Date.now())/1000, basis: a.basis === 'timetable' ? 'timetable' : 'timer estimate'};
   },
   tick(){
-    const a = this.a; if (!a){ this.renderChip(null); return; }
-    const e = this.eta();
-    if (NATIVE && !a.fired && e && e.sec != null){          // keep the native (background) alarm in step with the latest estimate
-      const trigger = Date.now() + Math.max(0, e.sec - a.lead*60)*1000;
-      if (!a.sched || Math.abs(trigger - a.sched) > 20000){ a.schedRes = NATIVE.scheduleArrivalAlert(JSON.stringify({id:String(a.created), station:ST[a.dest].name, lead:a.lead, basis:a.basis, trigger:Math.round(trigger)})); a.sched = trigger; this.save(); }
+    for (const a of this.list){
+      const e = this.eta(a);
+      if (NATIVE && !a.fired && e && e.sec != null){               // keep the background alarm in step with the latest estimate
+        const trigger = Date.now() + Math.max(0, e.sec - a.lead*60)*1000;
+        if (!a.sched || Math.abs(trigger - a.sched) > 20000){ a.schedRes = NATIVE.scheduleArrivalAlert(JSON.stringify({id:a.id, kind:a.kind, train:a.train || '', station:ST[a.dest].name, lead:a.lead, basis:a.basis, trigger:Math.round(trigger)})); a.sched = trigger; this.save(); }
+      }
+      a._e = e;
+      if (!a.fired && e && e.sec != null && ((a.lead === 0 && (e.arrived || e.sec <= 0)) || (a.lead > 0 && e.sec <= a.lead*60))) this.fire(a, e);
     }
-    this.renderChip(e);
-    if (a.fired || !e || e.sec == null) return;
-    if ((a.lead === 0 && (e.arrived || e.sec <= 0)) || (a.lead > 0 && e.sec <= a.lead*60)) this.fire(e);
+    this.renderChip();
   },
-  fire(e){
-    const a = this.a;
-    if (NATIVE && !NATIVE.claimAlertFire(String(a.created))){ a.fired = true; this.save(); this.renderChip(e); return; }   // the background alarm already went off
-    a.fired = true; this.save();
-    const name = ST[a.dest].name, at = a.lead === 0;
-    const text = at ? `Attention! You have reached ${name} station. Please alight now.` : `Attention! Your destination, ${name} Station, is approaching. Please prepare to alight.`;
-    $('alarmTitle').textContent = at ? `${name}: you have arrived` : `${name} in about ${Math.max(1, Math.round(e.sec/60))} min`;
-    $('alarmText').textContent = text + (a.basis === 'journey' ? ' (Timer estimate: check the station boards.)' : '');
+  text(a, e){
+    const name = ST[a.dest].name, tn = a.train ? `Train ${a.train}` : 'Your train', mins = Math.max(1, Math.round((e && e.sec || 0)/60)), mtxt = mins === 1 ? '1 minute' : mins + ' minutes';
+    const t = a.train && Y.trains.get(a.train), pf = t && t.platform && t.platform.includes(name) ? ` Platform ${t.platform.split(' at ')[0]}.` : '';
+    if (a.kind === 'board') return a.lead === 0 ? `Attention! ${tn} is arriving at ${name} now.${pf}` : `${tn} will reach ${name} in about ${mtxt}. Please get ready to board.${pf}`;
+    return a.lead === 0 ? `Attention! You have reached ${name} station. Please alight now.` : `Attention! Your destination, ${name} Station, is approaching. Please prepare to alight.`;
+  },
+  fire(a, e){
+    if (NATIVE && !NATIVE.claimAlertFire(a.id)){ a.fired = true; this.save(); return; }   // the background alarm already went off
+    a.fired = true; this.save(); this.firing = a.id;
+    const name = ST[a.dest].name, text = this.text(a, e);
+    $('alarmTitle').textContent = a.kind === 'board' ? (a.lead === 0 ? `${a.train || 'Your train'} arriving at ${name}` : `${a.train || 'Your train'}: ${name} in ~${Math.max(1, Math.round(e.sec/60))} min`)
+                                                     : (a.lead === 0 ? `${name}: you have arrived` : `${name} in about ${Math.max(1, Math.round(e.sec/60))} min`);
+    $('alarmText').textContent = text + (a.basis !== 'train' ? ' (Timetable estimate: check the station boards.)' : '');
     $('alarm').hidden = false; $('alarmDismiss').focus();
-    try{ if ('Notification' in window && Notification.permission === 'granted') new Notification(`Yatrain · ${name}`, {body:text, tag:'yatrain-arrival', requireInteraction:true}); }catch{}
+    try{ if ('Notification' in window && Notification.permission === 'granted') new Notification(`Yatrain · ${name}`, {body:text, tag:'yatrain-' + a.kind, requireInteraction:true}); }catch{}
     try{ if (NATIVE) NATIVE.speak(text); else if ('speechSynthesis' in window){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; speechSynthesis.speak(u); } }catch{}
     try{ navigator.vibrate && navigator.vibrate([400,200,400,200,800]); }catch{}
     this.startAlarm();
   },
   startAlarm(){
-    const ctx = this.audio; if (!ctx) return; let n = 0;
+    const ctx = this.audio; if (!ctx) return; let n = 0; clearInterval(this.beeper);
     const beep = () => { try{ const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = n%2 ? 880 : 1320; g.gain.setValueAtTime(0.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime+0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime+0.35); o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime+0.4); }catch{} if (++n > 60) this.stopAlarm(); };
     beep(); this.beeper = setInterval(beep, 500);
   },
-  stopAlarm(){ clearInterval(this.beeper); this.beeper = null; try{ speechSynthesis.cancel(); }catch{} $('alarm').hidden = true; },
-  renderChip(e){
-    const chip = $('alertChip'), a = this.a;
-    if (!a){ chip.hidden = true; return; }
+  stopAlarm(){ clearInterval(this.beeper); this.beeper = null; this.firing = null; try{ speechSynthesis.cancel(); }catch{} $('alarm').hidden = true; },
+  renderChip(){
+    const chip = $('alertChip');
+    if (!this.list.length){ chip.hidden = true; return; }
     chip.hidden = false;
-    const name = esc(ST[a.dest].name);
-    if (a.fired) $('alertText').innerHTML = `🔔 ${name}: alert delivered`;
-    else if (!e || e.sec == null) $('alertText').innerHTML = `🔔 ${name}: <span class="err">${esc(e ? e.why : 'waiting')}</span>`;
-    else $('alertText').innerHTML = `🔔 ${name} · ETA ${fmtCd(e.sec)} · alarm ${a.lead ? a.lead+' min before' : 'at station'} <small style="color:var(--muted)">(${esc(e.basis)}${a.schedRes==='inexact'?'; Android may deliver it a few minutes late':''})</small>`;
+    chip.innerHTML = this.list.map(a => { const e = a._e, name = esc(ST[a.dest].name), label = a.kind === 'board' ? `🚉 ${a.train ? esc(a.train) + ' → ' : ''}${name}` : `🏁 ${name}`;
+      const st = a.fired ? 'alert delivered' : !e || e.sec == null ? `<span class="err">${esc(e ? e.why : 'waiting')}</span>` :
+        `${a.kind === 'board' ? 'arrives' : 'ETA'} ${fmtCd(e.sec)} · alarm ${a.lead ? a.lead + ' min before' : 'on arrival'} <small style="color:var(--muted)">(${esc(e.basis)}${a.schedRes === 'inexact' ? '; Android may deliver it a few minutes late' : ''})</small>`;
+      return `<div class="alrow"><span>${label} · ${st}</span><button data-alert="edit" data-id="${a.id}">Edit</button><button data-alert="cancel" data-id="${a.id}" aria-label="Cancel alert">✕</button></div>`; }).join('');
   }
 };
-$('alarmDismiss').onclick = () => { Alerts.stopAlarm(); Alerts.cancel(); };
-$('alertChip').addEventListener('click', e => { const b = e.target.closest('[data-alert]'); if (!b) return; if (b.dataset.alert === 'cancel') Alerts.cancel(); else Views.alert({dest: Alerts.a.dest, train: Alerts.a.train, lead: Alerts.a.lead}); });
+$('alarmDismiss').onclick = () => { const id = Alerts.firing; Alerts.stopAlarm(); if (id) Alerts.cancel(id); };
+$('alertChip').addEventListener('click', e => { const b = e.target.closest('[data-alert]'); if (!b) return; const a = Alerts.list.find(x => x.id === b.dataset.id); if (!a) return;
+  if (b.dataset.alert === 'cancel') Alerts.cancel(a.id);
+  else Views.alert({kind:a.kind, train:a.train, lead:a.lead, ...(a.kind === 'board' ? {boardId:a.dest} : {dest:a.dest})}); });
 setInterval(() => Alerts.tick(), 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) Alerts.tick(); });
 
@@ -1990,7 +2031,8 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'tracknum-stop'){ Live.untrack(b.dataset.num); Views.tracknum(null, true); }
   else if (act === 'leg-buy') Views.tickets();
   else if (act === 'leg-alert'){ const n = b.dataset.num, t = n && Y.trains.get(n), arr = b.dataset.arr ? +b.dataset.arr : null;
-    Views.alert({dest:b.dataset.dest, train: t && t.route && t.state !== 'unmatched' ? n : null, ttArr: arr, ttTrain: n || null}); }
+    const dep = b.dataset.dep ? +b.dataset.dep : null;
+    Views.alert({dest:b.dataset.dest, boardId:b.dataset.from || undefined, train: n || null, ttArr: arr, ttDep: dep, kind: b.dataset.first && dep != null ? 'board' : (n ? undefined : 'alight')}); }
   else if (act === 'leg-track'){ const n = b.dataset.num, t = Y.trains.get(n);
     if (t && t.route && t.state !== 'unmatched'){ Y.setFollow(true); if (t.wx != null) Y.flyTo(Y.uToK(48), t.wx, t.wy, 900); Y.selectTrain(n); Views.track(n); }
     else { const msg = $('sheetBody').querySelector(`[data-msg="${CSS.escape(n)}"]`); if (msg) msg.textContent = 'Getting live position from RailRadar…';
@@ -2013,13 +2055,14 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'rrkey-clear'){ store.set('yt-rr-key', ''); RR.ok = null; RR.keyTest = ''; Views.tracknum(null, true); }
   else if (act === 'copy'){ try{ await navigator.clipboard.writeText(b.dataset.text); b.textContent = 'Copied ✓'; }catch{ b.textContent = 'Copy failed'; } }
   else if (act === 'lead'){ Sheet.ctx.lead = +b.dataset.m; Views.alert(Sheet.ctx, true); }
-  else if (act === 'alert-train'){ Views.alert({dest: Journey.to, train: num}); }
+  else if (act === 'alert-train'){ Views.alert({train: num}); }
   else if (act === 'alert-save'){
-    const perm = await Alerts.create({dest:b.dataset.dest, lead:Sheet.ctx.lead ?? 5, basis:b.dataset.basis, train:b.dataset.train, etaSec:+b.dataset.eta});
+    const perm = await Alerts.create({kind:b.dataset.kind || 'alight', dest:b.dataset.dest, lead:Sheet.ctx.lead ?? 5, basis:b.dataset.basis, train:b.dataset.train, etaSec:+b.dataset.eta});
     $('sheetBody').insertAdjacentHTML('afterbegin', `<p class="note" style="color:var(--accent)"><b>Alert saved.</b> ${perm==='granted' ? 'You will get a notification, an alarm sound and a spoken announcement.' : perm==='denied' ? 'Notifications are blocked, so only the in-page alarm and voice will play.' : 'In-page alarm and voice only.'}</p>`);
     const btn = $('sheetBody').querySelector('[data-act="alert-save"]'); if (btn) btn.textContent = 'Update alert';
   }
-  else if (act === 'alert-cancel'){ Alerts.cancel(); Views.alert(Sheet.ctx, true); }
+  else if (act === 'alert-cancel'){ Alerts.cancel(b.dataset.kind); Views.alert(Sheet.ctx, true); }
+  else if (act === 'alert-kind'){ Sheet.ctx.kind = b.dataset.k; delete Sheet.ctx.lead; Views.alert(Sheet.ctx, true); }
 });
 $('sheetBody').addEventListener('input', e => { if (e.target.dataset.act === 'lead-range'){ Sheet.ctx.lead = +e.target.value; $('leadVal').textContent = e.target.value + ' min'; document.querySelectorAll('[data-act="lead"]').forEach(x => x.setAttribute('aria-pressed', String(+x.dataset.m === Sheet.ctx.lead))); } });
 $('sheetBody').addEventListener('change', e => { if (e.target.dataset.act === 'onboard'){ Journey.onboard = e.target.checked ? e.target.dataset.num : null; Views.track(e.target.dataset.num, true); } });
@@ -2086,7 +2129,7 @@ Live.tick(); liveChanged();
 if (!NATIVE && !RR.key()) setTimeout(() => { if (!Sheet.mode) Views.tracknum(); }, 600);   // first use: open the key box
 Object.assign(window.Yatrain, {
   __onNativeLocation(lat, lon, acc, err){ if (You.watching){ if (err) You.onErr(err); else You.onFix(lat, lon, acc); } const p = LocationService.pending; if (!p) return; LocationService.pending = null; if (err) p.rej(new Error(err)); else p.res({coords:{latitude:lat, longitude:lon, accuracy:acc}}); },
-  __notifPermission(granted){ if (Alerts.a){ Alerts.a.notif = granted ? 'granted' : 'denied'; Alerts.save(); } },
+  __notifPermission(granted){ for (const a of Alerts.list) a.notif = granted ? 'granted' : 'denied'; Alerts.save(); },
   __rr(id, status, body, remMin, remMonth){ const cb = RR.cbs.get(id); if (cb){ RR.cbs.delete(id); cb({status, body, remMin, remMonth}); } },
   live: Live, railradar: RR, timetable: Timetable, liveToFix,
   handleBack(){ if (!$('alarm').hidden){ $('alarmDismiss').click(); return true; } if (Sheet.stack.length){ Sheet.back(); return true; } if (Sheet.mode){ Sheet.close(); return true; } return false; },

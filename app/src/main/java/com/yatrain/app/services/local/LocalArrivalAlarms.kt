@@ -31,29 +31,33 @@ object LocalArrivalAlarms {
     const val ACTION_FIRE    = "com.yatrain.app.action.LOCAL_ARRIVAL_ALARM"
     const val ACTION_DISMISS = "com.yatrain.app.action.LOCAL_ARRIVAL_DISMISS"
     const val EXTRA_ID = "id"; const val EXTRA_STATION = "station"; const val EXTRA_LEAD = "lead"; const val EXTRA_BASIS = "basis"
+    const val EXTRA_KIND = "kind"; const val EXTRA_TRAIN = "train"
+    val KINDS = listOf(LocalLiveFeed.KIND_ALIGHT, LocalLiveFeed.KIND_BOARD)
     const val EXTRA_OPEN_TAB = "yatrain_open_tab"
     const val NOTIFICATION_ID = 7703
-    private const val REQ_FIRE = 7701
+    fun notificationId(kind: String) = if (kind == LocalLiveFeed.KIND_BOARD) 7706 else NOTIFICATION_ID
+    private fun reqFire(kind: String) = if (kind == LocalLiveFeed.KIND_BOARD) 7705 else 7701   // one alarm slot per kind
     private const val PREFS = "yatrain_local_alerts"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun firePending(c: Context, id: String, station: String, lead: Int, basis: String): PendingIntent =
-        PendingIntent.getBroadcast(c, REQ_FIRE, Intent(c, LocalArrivalReceiver::class.java).apply {
-            action = ACTION_FIRE
+    private fun firePending(c: Context, kind: String, id: String = "", station: String = "", lead: Int = 0, basis: String = "", train: String = ""): PendingIntent =
+        PendingIntent.getBroadcast(c, reqFire(kind), Intent(c, LocalArrivalReceiver::class.java).apply {
+            action = ACTION_FIRE; data = android.net.Uri.parse("yatrain-alarm://$kind")
             putExtra(EXTRA_ID, id); putExtra(EXTRA_STATION, station); putExtra(EXTRA_LEAD, lead); putExtra(EXTRA_BASIS, basis)
+            putExtra(EXTRA_KIND, kind); putExtra(EXTRA_TRAIN, train)
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     /** @return "exact", "inexact" (Android may delay it) or "past" (trigger already passed). */
-    fun schedule(c: Context, id: String, station: String, lead: Int, basis: String, triggerAtMs: Long): String {
+    fun schedule(c: Context, id: String, station: String, lead: Int, basis: String, triggerAtMs: Long,
+                 kind: String = LocalLiveFeed.KIND_ALIGHT, train: String = ""): String {
         val p = prefs(c)
-        if (p.getString("active_id", null) != id) {                 // new alert: forget fired flags of older ones
-            p.edit().apply { p.all.keys.filter { it.startsWith("fired_") && it != "fired_$id" }.forEach { remove(it) } }.apply()
-        }
-        p.edit().putString("active_id", id).putString("station", station).putInt("lead", lead)
-            .putString("basis", basis).putLong("trigger", triggerAtMs).apply()
+        val old = p.getString("active_id_$kind", null)
+        if (old != null && old != id) p.edit().remove("fired_$old").apply()   // new alert of this kind: forget the old one's flag
+        p.edit().putString("active_id_$kind", id).putString("station_$kind", station).putInt("lead_$kind", lead)
+            .putString("basis_$kind", basis).putString("train_$kind", train).putLong("trigger_$kind", triggerAtMs).apply()
         if (triggerAtMs < System.currentTimeMillis() - 60_000) return "past"
-        val pi = firePending(c, id, station, lead, basis)
+        val pi = firePending(c, kind, id, station, lead, basis, train)
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
@@ -62,12 +66,12 @@ object LocalArrivalAlarms {
         } catch (_: SecurityException) { am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi); "inexact" }
     }
 
-    fun cancel(c: Context) {
-        (c.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(firePending(c, "", "", 0, ""))
-        prefs(c).edit().remove("active_id").remove("trigger").apply()
+    fun cancel(c: Context, kind: String) {
+        (c.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(firePending(c, kind))
+        prefs(c).edit().remove("active_id_$kind").remove("trigger_$kind").apply()
     }
 
-    fun isActive(c: Context, id: String) = prefs(c).getString("active_id", null) == id
+    fun isActive(c: Context, id: String, kind: String) = prefs(c).getString("active_id_$kind", null) == id
 
     /** Returns true exactly once per alert id: the caller that gets true sounds the alarm. */
     @Synchronized
@@ -80,10 +84,13 @@ object LocalArrivalAlarms {
 
     fun rescheduleAfterBoot(c: Context) {
         val p = prefs(c)
-        val id = p.getString("active_id", null) ?: return
-        val trigger = p.getLong("trigger", 0)
-        if (trigger > System.currentTimeMillis() && !p.getBoolean("fired_$id", false))
-            schedule(c, id, p.getString("station", "") ?: "", p.getInt("lead", 0), p.getString("basis", "") ?: "", trigger)
+        for (kind in KINDS) {
+            val id = p.getString("active_id_$kind", null) ?: continue
+            val trigger = p.getLong("trigger_$kind", 0)
+            if (trigger > System.currentTimeMillis() && !p.getBoolean("fired_$id", false))
+                schedule(c, id, p.getString("station_$kind", "") ?: "", p.getInt("lead_$kind", 0), p.getString("basis_$kind", "") ?: "",
+                    trigger, kind, p.getString("train_$kind", "") ?: "")
+        }
     }
 }
 
@@ -94,12 +101,13 @@ class LocalArrivalReceiver : BroadcastReceiver() {
             LocalArrivalAlarms.ACTION_DISMISS -> LocalArrivalNotifier.dismiss(context)
             LocalArrivalAlarms.ACTION_FIRE -> {
                 val id = intent.getStringExtra(LocalArrivalAlarms.EXTRA_ID) ?: return
-                if (!LocalArrivalAlarms.isActive(context, id) || !LocalArrivalAlarms.claim(context, id)) return
+                val kind = intent.getStringExtra(LocalArrivalAlarms.EXTRA_KIND) ?: LocalLiveFeed.KIND_ALIGHT
+                if (!LocalArrivalAlarms.isActive(context, id, kind) || !LocalArrivalAlarms.claim(context, id)) return
                 val station = intent.getStringExtra(LocalArrivalAlarms.EXTRA_STATION).orEmpty().ifBlank { return }
                 val lead = intent.getIntExtra(LocalArrivalAlarms.EXTRA_LEAD, 0)
                 val basis = intent.getStringExtra(LocalArrivalAlarms.EXTRA_BASIS).orEmpty()
-                val text = LocalLiveFeed.announcement(station, lead)
-                LocalArrivalNotifier.post(context, station, text, basis)
+                val text = LocalLiveFeed.announcement(station, lead, kind, intent.getStringExtra(LocalArrivalAlarms.EXTRA_TRAIN).orEmpty())
+                LocalArrivalNotifier.post(context, station, text, basis, kind)
                 val pending = goAsync()
                 LocalArrivalNotifier.speak(context.applicationContext, text) { pending.finish() }
             }
@@ -108,7 +116,7 @@ class LocalArrivalReceiver : BroadcastReceiver() {
 }
 
 object LocalArrivalNotifier {
-    fun post(c: Context, station: String, text: String, basis: String) {
+    fun post(c: Context, station: String, text: String, basis: String, kind: String = LocalLiveFeed.KIND_ALIGHT) {
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {            // same channel as the existing station alerts
             val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -123,7 +131,7 @@ object LocalArrivalNotifier {
         val contentPi = open?.let { PendingIntent.getActivity(c, 7702, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
         val dismissPi = PendingIntent.getBroadcast(c, 7704, Intent(c, LocalArrivalReceiver::class.java).setAction(LocalArrivalAlarms.ACTION_DISMISS),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val note = if (basis == "train") "Based on the train's last tracked position." else "Estimated from journey time. Check the station boards."
+        val note = if (basis == "train") "Based on the train's last tracked position." else "Timetable estimate. Check the station boards."
         val n = NotificationCompat.Builder(c, StationAlertReceiver.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("🔔 $station")
@@ -137,10 +145,10 @@ object LocalArrivalNotifier {
             .apply { contentPi?.let { setContentIntent(it) } }
             .addAction(0, "Dismiss", dismissPi)
             .build()
-        try { nm.notify(LocalArrivalAlarms.NOTIFICATION_ID, n) } catch (_: SecurityException) {}
+        try { nm.notify(LocalArrivalAlarms.notificationId(kind), n) } catch (_: SecurityException) {}
     }
 
-    fun dismiss(c: Context) = (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(LocalArrivalAlarms.NOTIFICATION_ID)
+    fun dismiss(c: Context) { val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager; LocalArrivalAlarms.KINDS.forEach { nm.cancel(LocalArrivalAlarms.notificationId(it)) } }
 
     /** Speaks [text] once on the alarm audio stream, then releases the engine. Always calls [done] (max ~9 s). */
     fun speak(c: Context, text: String, done: () -> Unit) {
