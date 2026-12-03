@@ -445,7 +445,7 @@ function setCam(k, cx, cy){
   needRender = true;
 }
 function zoomAround(k, sx, sy){ const [wx,wy] = toWorld(sx,sy); const k2 = clamp(k,0.8,KMAX); setCam(k2, wx-(sx-W/2)/(S0*k2), wy-(sy-H/2-cam.cyOffset)/(S0*k2)); }
-let anim = null;
+let anim = null, camTouched = false;
 function flyTo(k, cx, cy, ms=900){
   const a = {k:cam.k, cx:cam.cx, cy:cam.cy}, t0 = performance.now();
   anim = now => { const p = clamp((now-t0)/ms,0,1), e = p<.5?2*p*p:1-(-2*p+2)**2/2;
@@ -793,9 +793,10 @@ range.addEventListener('input', () => {
   anim = null; const k = uToK(+range.value), t = selected && trains.get(selected);
   if (t && t.wx!=null) setCam(k, t.wx, t.wy); else setCam(k, cam.cx, cam.cy);
 });
-svg.addEventListener('wheel', e => { e.preventDefault(); anim = null; const r = svg.getBoundingClientRect(); zoomAround(cam.k*Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0018)), e.clientX-r.left, e.clientY-r.top); }, {passive:false});
+svg.addEventListener('wheel', e => { e.preventDefault(); anim = null; camTouched = true; const r = svg.getBoundingClientRect(); zoomAround(cam.k*Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0018)), e.clientX-r.left, e.clientY-r.top); }, {passive:false});
 const ptrs = new Map(); let drag = null, pinch = null, downAt = null;
 svg.addEventListener('pointerdown', e => {
+  camTouched = true;
   svg.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); anim = null;
   downAt = {x:e.clientX, y:e.clientY, target:e.target, t:performance.now()};
   if (ptrs.size===1){ drag = {x:e.clientX, y:e.clientY, cx:cam.cx, cy:cam.cy}; svg.classList.add('dragging'); }
@@ -866,11 +867,11 @@ function fitWorld(x0,y0,x1,y1,inset=0){
   const sh = vis('sheet'); if (sh && !inset && sh.top > r.top + 80) bot = Math.max(bot, r.bottom - sh.top + 12);
   const rail = inset ? 0 : 64;                         // right-hand control buttons
   const vw = W-inset-rail-40, vh = Math.max(120, H-top-bot); inset += rail;
-  const k = clamp(Math.min(vw/((x1-x0+30)*S0), vh/((y1-y0+30)*S0)), 1, KMAX), s = S0*k;
+  const k = clamp(Math.min(vw/((x1-x0+30)*S0), vh/((y1-y0+30)*S0)), 0.8, KMAX), s = S0*k;
   const sy = top + vh/2;                               // screen y where the box centre should land
   flyTo(k, (x0+x1)/2 - (inset/2)/s, (y0+y1)/2 - (sy - H/2 - cam.cyOffset)/s);
 }
-window.__YT = {gxyOf:(lon,lat)=>gxy(lon,lat), RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
+window.__YT = {gxyOf:(lon,lat)=>gxy(lon,lat), RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam:(k,x,y)=>{ anim = null; setCam(k,x,y); }, camTouched:()=>camTouched, cam, ingest, trains, selectTrain,
   getSelected:()=>selected, setFollow:v=>{ follow = v; needRender = true; }, requestRender:()=>{ needRender = true; }, ensureGeo, getGeo:()=>geo,
   hidePopup, refreshStatus, view:()=>({W, H, S0}), fitWorld};
 window.Yatrain = {ingest, applyTheme, selectTrain, zoomToUi:u=>setCam(uToK(u),cam.cx,cam.cy), flyToStation:id=>{const s=ST[findStation(id)];if(s)setCam(cam.k,s.x,s.y);}, get trains(){return trains;}, stations:ST, routes:ROUTES, toScreen};
@@ -1462,9 +1463,24 @@ const You = {
   stop(){ clearInterval(this.timer); if (this.wid != null) navigator.geolocation.clearWatch(this.wid); this.watching = false; },
   onFix(lat, lon, acc){ setTimeout(() => { if (Sheet.mode === 'mytime') Views.mytime(null, true); }); const first = !this.place; this.fix = {lat, lon, acc, at:Date.now()}; this.err = ''; if (/Location|location/.test($('fromHint').textContent)) $('fromHint').textContent = ''; this.place = placeUser(lat, lon); Y.requestRender();
     if (first && this.flyOnFirst){ this.flyOnFirst = false; Y.flyTo(Y.uToK(50), this.place.wx, this.place.wy); }
+    else if (first && Focus.onLoad && !Y.camTouched()){ Focus.onLoad = false; Y.flyTo(Y.uToK(50), this.place.wx, this.place.wy, 700); }
     if (!Journey.from && this.place) Journey.setFrom(this.place.near); },
   onErr(msg){ setTimeout(() => { if (Sheet.mode === 'mytime') Views.mytime(null, true); }); this.err = msg; if (/denied/i.test(msg)) this.stop(); $('fromHint').textContent = msg + '. Type your station instead.'; Y.requestRender(); },
   label(){ const p = this.place; if (!p) return 'You'; return p.at ? `You · at ${ST[p.at].name}` : p.far ? `You · ${p.km.toFixed(1)} km from ${ST[p.near].name}` : `You · near ${ST[p.near].name}`; }
+};
+/* Focus: the map opens on the commuter and follows what they search for. */
+const Focus = {
+  onLoad: true,                                         // cleared by the first search or by moving the map
+  station(id, ms=800){ if (!id || !ST[id]) return; this.onLoad = false; Y.flyTo(Y.uToK(50), ST[id].x, ST[id].y, ms); },
+  user(){ this.onLoad = false; if (You.place) Y.flyTo(Y.uToK(50), You.place.wx, You.place.wy, 800); else if (Journey.from) this.station(Journey.from); },
+  // after any From / To change: route if both are set, otherwise the one station given
+  search(){
+    this.onLoad = false; Y.hidePopup && Y.hidePopup();
+    setTimeout(() => {                                  // after the sheet has opened, so the route is framed above it
+      if (Journey.from && Journey.to && Journey.from !== Journey.to) Journey.fit();
+      else this.station(Journey.to || Journey.from);
+    }, 60);
+  }
 };
 function placeUser(lat, lon){
   const g = Y.getGeo() || {}, [ux, uy] = Y.gxyOf(lon, lat);
@@ -2095,7 +2111,7 @@ $('sheetBody').addEventListener('click', async e => {
   if (act === 'opt-buy'){ if (Journey.sel !== +b.dataset.i) Journey.select(+b.dataset.i); Views.tickets(); }
   else if (act === 'opt') Journey.select(+b.dataset.i);
   else if (act === 'show-route'){ if (!isDesktop() && !$('sheet').classList.contains('collapsed')) Sheet.toggle(); Journey.fit(); }
-  else if (act === 'clear-route'){ Journey.clear(); }
+  else if (act === 'clear-route'){ Journey.clear(); Focus.user(); }
   else if (act === 'mytime'){ if (!You.watching) You.start(); Views.mytime(); }
   else if (act === 'mytime-alert'){ const n = b.dataset.num, t = Y.trains.get(n), live = t && t.route && t.state !== 'unmatched';
     Views.alert({kind:'board', boardId:b.dataset.st, train:n, ttDep: live ? null : IST.min() + Math.round(+b.dataset.sec/60)}); }
@@ -2152,7 +2168,7 @@ $('sheetBody').addEventListener('click', async e => {
 $('sheetBody').addEventListener('input', e => { if (e.target.dataset.act === 'lead-range'){ Sheet.ctx.lead = +e.target.value; $('leadVal').textContent = e.target.value + ' min'; document.querySelectorAll('[data-act="lead"]').forEach(x => x.setAttribute('aria-pressed', String(+x.dataset.m === Sheet.ctx.lead))); } });
 $('sheetBody').addEventListener('change', e => { if (e.target.dataset.act === 'onboard'){ Journey.onboard = e.target.checked ? e.target.dataset.num : null; Views.track(e.target.dataset.num, true); } });
 $('sheetBody').addEventListener('keydown', e => { if ((e.key==='Enter'||e.key===' ') && e.target.dataset.act==='opt'){ e.preventDefault(); e.target.click(); } });
-document.getElementById('popup').addEventListener('click', e => { const f = e.target.closest('[data-pfrom]'), t = e.target.closest('[data-pto]'); if (f){ Journey.setFrom(f.dataset.pfrom); Y.hidePopup(); if (Journey.to) Views.journey(); } if (t){ Journey.setTo(t.dataset.pto); Y.hidePopup(); } });
+document.getElementById('popup').addEventListener('click', e => { const f = e.target.closest('[data-pfrom]'), t = e.target.closest('[data-pto]'); if (f){ Journey.setFrom(f.dataset.pfrom); Y.hidePopup(); if (Journey.to) Views.journey(); Focus.search(); } if (t){ Journey.setTo(t.dataset.pto); Y.hidePopup(); Focus.search(); } });
 
 /* train selection from the map */
 HK.onLegTap = i => Views.leg(i);
@@ -2167,10 +2183,10 @@ setInterval(() => {
 }, 1000);
 
 /* ═══ search box, location, controls ═══ */
-attachAutocomplete($('inFrom'), id => Journey.setFrom(id));
-attachAutocomplete($('inTo'), id => { Journey.setTo(id); if (innerWidth < 700) SearchCard.set(true, false); });   // phones: give the map room once a destination is set
-$('swapBtn').onclick = () => Journey.swap();
-$('clearTo').onclick = () => { Journey.to = null; $('inTo').value = ''; Journey.recalc(); if (Sheet.mode === 'journey') Sheet.close(); };
+attachAutocomplete($('inFrom'), id => { Journey.setFrom(id); Focus.search(); });
+attachAutocomplete($('inTo'), id => { Journey.setTo(id); if (innerWidth < 700) SearchCard.set(true, false); Focus.search(); });   // phones: give the map room once a destination is set
+$('swapBtn').onclick = () => { Journey.swap(); Focus.search(); };
+$('clearTo').onclick = () => { Journey.to = null; $('inTo').value = ''; Journey.recalc(); if (Sheet.mode === 'journey') Sheet.close(); Focus.user(); };
 $('locBtn').onclick = () => useMyLocation(false);
 $('btnLocate').onclick = async () => { if (!You.place) You.flyOnFirst = true; You.start(); if (You.place) Y.flyTo(Y.uToK(50), You.place.wx, You.place.wy); };
 $('btnZoomIn').onclick = () => Y.flyTo(Y.cam.k*1.8, Y.cam.cx, Y.cam.cy, 350);
@@ -2201,6 +2217,7 @@ addEventListener('online', netState); addEventListener('offline', netState); net
 /* auto-fill From: only if location permission is already granted, or once on first visit */
 (async () => {
   let state = 'prompt'; try{ state = (await navigator.permissions.query({name:'geolocation'})).state; }catch{}
+  if (Journey.from && !Y.camTouched() && Focus.onLoad) Y.setCam(Y.uToK(50), ST[Journey.from].x, ST[Journey.from].y);   // last known station until GPS answers
   if (state === 'granted' || (NATIVE && store.get('yt-asked-loc', false))) You.start();      // show "You" straight away when allowed
   if (Journey.from) return;
   if (state === 'granted' || (state === 'prompt' && !store.get('yt-asked-loc', false))){ store.set('yt-asked-loc', true); useMyLocation(true); }
@@ -2222,7 +2239,8 @@ Object.assign(window.Yatrain, {
   registerFareProvider: fn => FareService.providers.push(fn),
   registerFareTable: t => { FareService._table = FareService.validTable(t); if (Journey.opts.length) Journey.loadFares(Journey.from + '>' + Journey.to, Journey.opts); return !!FareService._table; },
   plan: (a,b) => Planner.plan(Y.findStation(a), Y.findStation(b)),
-  setFrom: n => Journey.setFrom(Y.findStation(n)), setTo: n => Journey.setTo(Y.findStation(n)),
+  setFrom: n => { Journey.setFrom(Y.findStation(n)); Focus.search(); }, setTo: n => { Journey.setTo(Y.findStation(n)); Focus.search(); },
+  focusUser: () => Focus.user(),
   lines: LineService, journey: Journey, alerts: Alerts, tracking: Tracking, sheet: Sheet, config: CFG
 });
 window.__modulesReady = true;
