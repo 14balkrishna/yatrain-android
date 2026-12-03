@@ -81,6 +81,7 @@ button,input{font:inherit;color:inherit}
   #zoombar{grid-template-columns:1fr}#zoomLabel{min-width:0}.ticks{grid-column:1}
   #trainPanel{bottom:124px}
 }
+.opt-fare{display:flex;align-items:center;gap:10px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line,#ddd)}.opt-fare .fare{font-size:14px}.opt-fare .fare.muted{color:var(--muted)}.opt-fare small{color:var(--muted)}.opt-fare .btn{margin-left:auto;padding:6px 12px}
 </style>
 </head>
 <body>
@@ -129,7 +130,7 @@ button,input{font:inherit;color:inherit}
   <ul>
     <li><b>Line filters (W / C / H / +):</b> selected lines stay bright and the rest are dimmed. Trains on dimmed lines are hidden.</li>
     <li><b>Journey planner:</b> searches the whole station graph for the fastest route, the route with fewest changes, and an alternative that avoids the first route's interchanges. The ranking is a <b>rule</b> (estimated time + 4 min per change), not an AI model. Times are <b>estimates</b>: they use OSM station distances when available, otherwise ~2.6 min per stop, plus ~5 min wait per boarding. No timetable, fast-train pattern or disruption feed is connected.</li>
-    <li><b>Tickets:</b> no fares are shown unless a verified fare source is connected (<code>?fares=URL</code> or <code>Yatrain.registerFareProvider</code>). "Buy Ticket" hands over to UTS, the official Indian Railways app.</li>
+    <li><b>Tickets:</b> no fares are shown unless a verified fare source is connected (<code>?fares=URL</code>, <code>Yatrain.registerFareProvider</code>, or an official fare table via <code>?faretable=URL</code> / <code>Yatrain.registerFareTable</code>, priced on RailRadar's route distance). Each journey option shows its fare and a Buy Ticket button. "Buy Ticket" hands over to UTS, the official Indian Railways app.</li>
     <li><b>Trains:</b> live data comes from <code>?feed=URL</code>. Each train can be sent as stations, e.g. <code>{trainNumber, currentStation, nextStation, progress, direction, track, timestamp}</code>, or as GPS, e.g. <code>{trainNumber, lat, lon, timestamp}</code>. In the Yatrain app, tap 🚆 to track a train number through RailRadar. <b>No simulated or demo trains are ever shown.</b> Trains are found from RailRadar station boards and positioned from GPS shared by passengers on board. Every pointer uses its line's colour; data older than 5 min fades, gets a dashed ring and stops moving.</li>
     <li><b>Arrival alerts:</b> sound, a spoken announcement and a notification (if permitted). Alerts that follow a tracked train re-time themselves as it moves. Journey-based alerts are only timers and say so. A web page can only alarm while it is open; phones may pause background tabs.</li>
     <li>Station names use current official spellings. Ram Mandir, Shelu, Atgaon, Thansit, Umbermali, Bhiwandi Road and Kopar were added.</li>
@@ -1318,11 +1319,11 @@ const Timetable = {
   async leg(fromId, toId, svc){
     const fc = Y.rrCode(fromId, svc), tc = Y.rrCode(toId, svc);
     if (!fc || !tc) throw new Error('no RailRadar code for ' + (!fc ? ST[fromId].name : ST[toId].name));
-    const date = IST.date(), key = `yt-tt:${date}:${fc}:${tc}`;
+    const date = IST.date(), key = `yt-tt:${date}:v2:${fc}:${tc}`;
     let list = store.get(key, null);
     if (!list){
       const d = await RR.get(`/v1/trains/between/${fc}/${tc}?date=${date}&category=Local`, {force:true});
-      list = (d.trains || []).map(x => ({n:x.train.number, name:x.train.name, type:x.train.type, dep:hm(x.from.departure), arr:hm(x.to.arrival), dur:x.duration, halts:x.totalHaltsBetween}))
+      list = (d.trains || []).map(x => ({n:x.train.number, name:x.train.name, type:x.train.type, dep:hm(x.from.departure), arr:hm(x.to.arrival), dur:x.duration, halts:x.totalHaltsBetween, km:typeof x.distance === 'number' ? x.distance : null}))
         .filter(x => x.dep != null && x.arr != null);
       try{ for (let k = localStorage.length - 1; k >= 0; k--){ const kk = localStorage.key(k); if (kk && kk.startsWith('yt-tt:') && !kk.startsWith('yt-tt:' + date)) localStorage.removeItem(kk); } }catch{}
       store.set(key, list);
@@ -1339,11 +1340,12 @@ const Timetable = {
       if (!cands.length) return {error:`No more trains today ${ST[L.from].name} → ${ST[L.to].name}`};
       const kind = x => mixed ? ((x.halts ?? 99) === minH ? 'Fast' : 'Slow') : '';
       const pick = cands[0], dur = pick.dur ?? ((pick.arr - pick.dep + 1440) % 1440);
-      legs.push({pick, kind:kind(pick), ac:/\bAC\b/i.test(pick.type || ''), wait:pick.depAbs - ready + (i ? CFG.WALK_MIN : 0), dur,
+      legs.push({pick, km:pick.km ?? (list.find(x => x.km != null) || {}).km ?? null, kind:kind(pick), ac:/\bAC\b/i.test(pick.type || ''), wait:pick.depAbs - ready + (i ? CFG.WALK_MIN : 0), dur,
                  next:cands.slice(0, 4).map(x => ({n:x.n, dep:x.depAbs, dur:x.dur ?? ((x.arr - x.dep + 1440) % 1440), kind:kind(x), ac:/\bAC\b/i.test(x.type || ''), name:x.name}))});
       t = pick.depAbs + dur;
     }
-    return {legs, depart:legs[0].pick.depAbs, arrive:t, total:t - now, at:now};
+    const km = legs.every(g => g.km != null) ? Math.round(legs.reduce((a,g) => a + g.km, 0)*10)/10 : null;   // RailRadar distance
+    return {legs, km, depart:legs[0].pick.depAbs, arrive:t, total:t - now, at:now};
   }
 };
 
@@ -1612,14 +1614,39 @@ const BOOKING = {
 };
 const FareService = {
   providers: [],                                     // register with Yatrain.registerFareProvider(async (fromName,toName) => [{type, fare, currency, validity, source}])
-  async get(from, to){
+  async get(from, to, km = null){
     const url = new URLSearchParams(location.search).get('fares');
     const tryList = [...this.providers];
     if (url) tryList.push(async (f,t) => { const r = await fetch(url.replace('{from}', encodeURIComponent(f)).replace('{to}', encodeURIComponent(t))); if (!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
-    for (const p of tryList){ try{ const res = await p(ST[from].name, ST[to].name); if (Array.isArray(res) && res.length) return {verified:true, fares:res}; }catch(e){ console.warn('[fares]', e.message); } }
+    for (const p of tryList){ try{ const res = await p(ST[from].name, ST[to].name, {km}); if (Array.isArray(res) && res.length) return {verified:true, fares:res}; }catch(e){ console.warn('[fares]', e.message); } }
+    const tab = await this.table(); if (tab && km != null){ const f = this.fromTable(tab, km); if (f.length) return {verified:true, fares:f}; }
     return {verified:false, fares:[]};
+  },
+  // Official suburban fare table, supplied by you (Yatrain.registerFareTable or ?faretable=URL). Nothing is built in:
+  // {source:'Western Railway fare notice …', effective:'YYYY-MM-DD', slabs:[{upToKm:10, sj2:5, sj1:50, ac:35}, …]}
+  _table: null, _tableP: null,
+  async table(){
+    if (this._table) return this._table;
+    const url = new URLSearchParams(location.search).get('faretable'); if (!url) return null;
+    this._tableP = this._tableP || fetch(url).then(r => r.ok ? r.json() : null).catch(() => null);
+    return (this._table = this.validTable(await this._tableP));
+  },
+  validTable(t){ return t && t.source && Array.isArray(t.slabs) && t.slabs.length && t.slabs.every(x => +x.upToKm > 0) ? {...t, slabs:[...t.slabs].sort((a,b) => a.upToKm - b.upToKm)} : null; },
+  fromTable(t, km){
+    const slab = t.slabs.find(x => km <= +x.upToKm); if (!slab) return [];
+    const src = `${t.source}${t.effective ? ' · effective ' + t.effective : ''} · ${km} km (RailRadar)`;
+    return ['sj2','rt2','sj1','rt1','ac'].filter(k => slab[k] != null).map(k => ({type:k, fare:slab[k], currency:'₹', source:src}));
   }
 };
+
+function fareLine(o){
+  const km = o.tt && o.tt.km != null ? `<small>${o.tt.km} km</small>` : '';
+  if (!o.fare) return Journey.ttState === 'loading' ? `<span class="fare muted">Fare: checking…</span>${km}` : `<span class="fare muted">Fare: shown in UTS</span>${km}`;
+  if (!o.fare.verified) return `<span class="fare muted" title="No verified fare source is connected">Fare: shown in UTS</span>${km}`;
+  const by = new Map(o.fare.fares.map(f => [String(f.type).toLowerCase(), f])), cur = f => esc(f.currency || '₹') + esc(f.fare);
+  const parts = [['sj2','2nd'],['sj1','1st'],['ac','AC']].filter(([k]) => by.has(k)).map(([k,l]) => `<b>${cur(by.get(k))}</b> ${l}`);
+  return `<span class="fare" title="${esc((o.fare.fares[0]||{}).source||'')}">${parts.join(' · ') || 'Fare: shown in UTS'}</span>${km}`;
+}
 
 /* ═══ MapStateManager: journey state + route overlay ═══ */
 const gJ = document.getElementById('gJourney'), gPins = document.getElementById('gPins');
@@ -1640,6 +1667,11 @@ const Journey = {
   clear(){ this.to = null; $('inTo').value = ''; this.opts = []; this.err = null; this.sel = 0; this.draw(); Sheet.close(); if (typeof SearchCard !== 'undefined') SearchCard.refresh(); },
   select(i){ this.sel = i; this.userPicked = true; this.draw(); Views.journey(null, true); },
   ttState: '', ttError: '',
+  async loadFares(key, opts){
+    await Promise.all(opts.map(async o => { o.fare = await FareService.get(this.from, this.to, o.tt ? o.tt.km : null).catch(() => ({verified:false, fares:[]})); }));
+    if (key !== this.from + '>' + this.to || opts !== this.opts) return;
+    if (Sheet.mode === 'journey') Views.journey(null, true);
+  },
   async enrich(){
     const key = this.from + '>' + this.to, opts = this.opts; this.ttState = 'loading'; this.ttError = '';
     const res = await Promise.all(opts.map(o => Timetable.enrich(o).catch(e => ({error:e.message}))));
@@ -1656,6 +1688,7 @@ const Journey = {
         o.kind = i === 0 ? 'Recommended' : o.changes === minC && o.changes < opts[0].changes ? 'Fewest changes' : o.tt && o.tt.total <= minT ? 'Fastest' : 'Alternative';
         if (i && o.tt && opts[0].tt && !o.reasons.length) o.reasons.push(`arrives ${o.tt.arrive - opts[0].tt.arrive} min later`); });
       this.sel = this.userPicked ? Math.max(0, opts.findIndex(o => o.sig === selSig)) : 0;   // follow the recommendation unless you picked a route yourself
+      this.loadFares(key, opts);
       this.draw();
     }
     if (Sheet.mode === 'journey') Views.journey(null, true); else if (Sheet.mode === 'alert') Sheet.refresh();
@@ -1746,7 +1779,8 @@ const Views = {
     else {
       html += Journey.opts.map((x,i) => `<div class="opt${i===Journey.sel?' sel':''}" data-act="opt" data-i="${i}" role="button" tabindex="0" aria-pressed="${i===Journey.sel}">
         <div class="opt-top"><span class="opt-kind">${esc(x.kind)}</span><span class="opt-time">${x.tt ? fmtMin(x.tt.total) : '~' + fmtMin(x.total)}</span>${x.tt ? `<span class="opt-sub">${fmtHM(x.tt.depart)} → ${fmtHM(x.tt.arrive)}</span>` : ''}<span class="opt-sub">${x.changes===0?'Direct':x.changes+' change'+(x.changes>1?'s':'')}${x.interchanges.length?' at '+x.interchanges.map(id=>esc(ST[id].name)).join(', '):''}</span></div>
-        <div>${x.legs.map(l=>`<span class="pill" style="background:${SVC[l.svc].color};color:#fff">${SVC[l.svc].name}</span>`).join('')}${x.reasons.map(r=>`<span class="pill">${esc(r)}</span>`).join('')}</div></div>`).join('');
+        <div>${x.legs.map(l=>`<span class="pill" style="background:${SVC[l.svc].color};color:#fff">${SVC[l.svc].name}</span>`).join('')}${x.reasons.map(r=>`<span class="pill">${esc(r)}</span>`).join('')}</div>
+        <div class="opt-fare">${fareLine(x)}<button class="btn primary" data-act="opt-buy" data-i="${i}">Buy Ticket</button></div></div>`).join('');
       if (o){
         if (o.tt){
           html += `<div class="legs">${o.legs.map((L,i) => { const g = o.tt.legs[i], p = g.pick;
@@ -1812,7 +1846,7 @@ const Views = {
       html += `<div class="qty" style="margin:4px 0 8px">Passengers <button data-act="qty-" aria-label="Fewer passengers">−</button><b id="qtyN">${passengers.n}</b><button data-act="qty+" aria-label="More passengers">+</button></div><div id="fareBox"><p class="note">Checking fare providers…</p></div>`;
     }
     Sheet.open('tickets', 'Tickets', html, null, keep ? null : true);
-    if (ok) FareService.get(Journey.from, Journey.to).then(res => {
+    if (ok) FareService.get(Journey.from, Journey.to, Journey.option && Journey.option.tt ? Journey.option.tt.km : null).then(res => {
       if (Sheet.mode !== 'tickets') return;
       const byType = new Map(res.fares.map(f => [String(f.type).toLowerCase(), f]));
       $('fareBox').innerHTML = (res.verified ? '' : `<p class="note"><b>No verified fare source is connected</b>, so fares are not shown. Your fare appears in UTS before you pay.</p>`) +
@@ -2058,7 +2092,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) Aler
 $('sheetBody').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act, num = b.dataset.num;
-  if (act === 'opt') Journey.select(+b.dataset.i);
+  if (act === 'opt-buy'){ if (Journey.sel !== +b.dataset.i) Journey.select(+b.dataset.i); Views.tickets(); }
+  else if (act === 'opt') Journey.select(+b.dataset.i);
   else if (act === 'show-route'){ if (!isDesktop() && !$('sheet').classList.contains('collapsed')) Sheet.toggle(); Journey.fit(); }
   else if (act === 'clear-route'){ Journey.clear(); }
   else if (act === 'mytime'){ if (!You.watching) You.start(); Views.mytime(); }
@@ -2185,6 +2220,7 @@ Object.assign(window.Yatrain, {
   live: Live, railradar: RR, timetable: Timetable, liveToFix,
   handleBack(){ if (!$('alarm').hidden){ $('alarmDismiss').click(); return true; } if (Sheet.stack.length){ Sheet.back(); return true; } if (Sheet.mode){ Sheet.close(); return true; } return false; },
   registerFareProvider: fn => FareService.providers.push(fn),
+  registerFareTable: t => { FareService._table = FareService.validTable(t); if (Journey.opts.length) Journey.loadFares(Journey.from + '>' + Journey.to, Journey.opts); return !!FareService._table; },
   plan: (a,b) => Planner.plan(Y.findStation(a), Y.findStation(b)),
   setFrom: n => Journey.setFrom(Y.findStation(n)), setTo: n => Journey.setTo(Y.findStation(n)),
   lines: LineService, journey: Journey, alerts: Alerts, tracking: Tracking, sheet: Sheet, config: CFG
