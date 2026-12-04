@@ -41,7 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class HomeTab { TRAIN, TICKETS_PLUS }
+enum class HomeTab { MUMBAI_LOCAL, TRAIN, TICKETS_PLUS }
 
 // ── Curated popular trains (mirrors iOS list) ─────────────────────────────────
 
@@ -165,7 +165,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── Home tab (TRAIN = From/To search, TICKETS_PLUS = PNR/number lookup) ───────
 
-    private val _homeTab = MutableStateFlow(HomeTab.TRAIN)
+    private val _homeTab = MutableStateFlow(HomeTab.MUMBAI_LOCAL)
     val homeTab: StateFlow<HomeTab> = _homeTab.asStateFlow()
 
     // ── Between-station search state (TRAIN tab) ──────────────────────────────
@@ -199,6 +199,41 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
 
     private var fromSearchJob: Job? = null
     private var toSearchJob: Job? = null
+
+    // ── Raw (English) data for re-translation on language change ─────────────
+    private var rawResults:        List<Train>        = emptyList()
+    private var rawSchedule:       List<Station>      = emptyList()
+    private var rawStationTrains:  List<LiveTrainEntry> = emptyList()
+    private var rawBetweenResults: List<BetweenTrain> = emptyList()
+    private var rawPnrResult:      PNRStatus?         = null
+
+    init {
+        viewModelScope.launch {
+            var prevTarget: String? = null
+            MlKitTranslator.targetLangCode.collect { target ->
+                if (prevTarget != null && target == null) retranslateAll()
+                prevTarget = target
+            }
+        }
+        // Translate the static popular-trains list on startup if a non-English language is active
+        viewModelScope.launch {
+            if (!MlKitTranslator.isEnglish)
+                _popularTrains.value = curatedPopularTrains.withTranslatedNames()
+        }
+    }
+
+    private suspend fun retranslateAll() {
+        if (rawResults.isNotEmpty())
+            _results.value = rawResults.withTranslatedNames()
+        if (rawSchedule.isNotEmpty())
+            _schedule.value = rawSchedule.withTranslatedNames()
+        if (rawStationTrains.isNotEmpty())
+            _stationTrains.value = rawStationTrains.withTranslatedNames()
+        if (rawBetweenResults.isNotEmpty())
+            _betweenResults.value = rawBetweenResults.withTranslatedNames()
+        rawPnrResult?.let { _pnrResult.value = it.withTranslatedNames() }
+        _popularTrains.value = curatedPopularTrains.withTranslatedNames()
+    }
 
     private fun isPNR(q: String)         = q.length == 10 && q.all { it.isDigit() }
     private fun isTrainNumber(q: String) = q.length in 4..5 && q.all { it.isDigit() }
@@ -318,7 +353,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                     ?: run { _error.value = "Connection timed out. Please try again."; return }
                 val pnr = pnrR.getOrNull()
                 if (pnr != null) {
-                    _pnrResult.value = pnr.sanitized().withTranslatedNames()
+                    rawPnrResult = pnr.sanitized()
+                    _pnrResult.value = rawPnrResult!!.withTranslatedNames()
                     _isTicketSaved.value = repo.isTicketSaved(userId(), pnr.pnrNumber)
                 } else {
                     _error.value = pnrR.exceptionOrNull().toUserMessage("PNR not found — check the number and try again.")
@@ -330,6 +366,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                     ?: run { _error.value = "Connection timed out. Please try again."; return }
                 val trains = trainR.getOrNull()
                 if (trains != null) {
+                    rawResults = trains
                     val translated = trains.withTranslatedNames()
                     _results.value = translated
                     translated.firstOrNull()?.let { loadScheduleFor(it) }
@@ -406,6 +443,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                                 delayMin  = t.delayMinutes
                             )
                         }
+                        rawStationTrains = mapped
                         _stationTrains.value = mapped.withTranslatedNames()
                     } else {
                         _error.value = r.exceptionOrNull().toUserMessage("Could not load trains for ${station.name}.")
@@ -485,7 +523,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 val r  = api.getSchedule(train.number)
                 val ts = r.getOrNull()
                 if (ts != null) {
-                    val translated = (ts.route ?: emptyList()).withTranslatedNames()
+                    rawSchedule = ts.route ?: emptyList()
+                    val translated = rawSchedule.withTranslatedNames()
                     _schedule.value         = translated
                     _currentStopIndex.value = computeCurrentStop(translated)
                     _selectedTrain.value    = train
@@ -741,9 +780,28 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         _toStation.value   = tmpStation;       _toQuery.value   = tmpQuery
     }
 
+    private fun resolveStation(query: String): StationInfo? {
+        val q = query.trim()
+        if (q.isEmpty()) return null
+        return allStationsForSearch.firstOrNull { it.code.equals(q, ignoreCase = true) }
+            ?: allStationsForSearch.firstOrNull { it.name.equals(q, ignoreCase = true) }
+            ?: allStationsForSearch.firstOrNull { it.name.lowercase().startsWith(q.lowercase()) }
+            ?: allStationsForSearch.firstOrNull { it.name.lowercase().contains(q.lowercase()) }
+    }
+
     fun searchBetween() {
-        val from = _fromStation.value ?: return
-        val to   = _toStation.value   ?: return
+        val from = _fromStation.value
+            ?: _fromSuggestions.value.firstOrNull()
+            ?: resolveStation(_fromQuery.value)
+            ?: run { _betweenError.value = "Station not found: \"${_fromQuery.value}\""; return }
+        val to   = _toStation.value
+            ?: _toSuggestions.value.firstOrNull()
+            ?: resolveStation(_toQuery.value)
+            ?: run { _betweenError.value = "Station not found: \"${_toQuery.value}\""; return }
+        // Confirm resolved stations into state so the results header shows correct names
+        _fromStation.value = from; _fromQuery.value = from.name
+        _toStation.value   = to;   _toQuery.value   = to.name
+        _fromSuggestions.value = emptyList(); _toSuggestions.value = emptyList()
         viewModelScope.launch {
             _betweenLoading.value = true
             _betweenError.value   = null
@@ -752,7 +810,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                     val result = api.getBetweenTrains(from.code, to.code)
                     val trains = result.getOrNull()
                     if (trains != null) {
-                        _betweenResults.value = trains
+                        rawBetweenResults = trains
+                        _betweenResults.value = trains.withTranslatedNames()
                         if (trains.isEmpty()) _betweenError.value = "No trains found between ${from.name} and ${to.name}"
                     } else {
                         _betweenError.value = result.exceptionOrNull().toUserMessage("Could not load trains")

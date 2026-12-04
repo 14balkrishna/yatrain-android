@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,12 +37,18 @@ class LanguageViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setLanguage(code: String) {
-        _languageCode.value = code
+        if (code == _languageCode.value) return
+        _languageCode.value = code              // switch static strings immediately (behind overlay)
+        MlKitTranslator.startOverlay(code)      // singleton — visible to MainActivity
         viewModelScope.launch {
             getApplication<Application>().dataStore.edit { prefs ->
                 prefs[KEY_LANGUAGE] = code
             }
-            MlKitTranslator.prepare(code)           // download model when user picks a language
+            // Keep overlay up for at least 1.3 s AND until model is ready
+            val minDelay = async { kotlinx.coroutines.delay(1300L) }
+            val download = async { MlKitTranslator.prepare(code) }
+            awaitAll(minDelay, download)
+            MlKitTranslator.stopOverlay()
         }
     }
 }

@@ -35,6 +35,7 @@ fun HeroSection(
     title: String,
     titleAccent: String,
     modifier: Modifier = Modifier,
+    backgroundRes: Int = R.drawable.hero_bg,
     bottomContent: @Composable (() -> Unit)? = null
 ) {
     val langVm: LanguageViewModel = viewModel()
@@ -60,7 +61,7 @@ fun HeroSection(
             .heightIn(min = 280.dp)
     ) {
         Image(
-            painter            = painterResource(R.drawable.hero_bg),
+            painter            = painterResource(backgroundRes),
             contentDescription = null,
             contentScale       = ContentScale.Crop,
             alignment          = Alignment.BottomCenter,

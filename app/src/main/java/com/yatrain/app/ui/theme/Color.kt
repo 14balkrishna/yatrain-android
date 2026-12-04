@@ -35,6 +35,9 @@ val Zinc900  = Color(0xFF0F172A)
 
 // ── Status ─────────────────────────────────────────────────────────────────
 val AppGreen = Color(0xFF10B981)
+// Every green button: one lighter green with a dark grey label (7.3:1 contrast)
+val ButtonGreen      = Color(0xFF5DCB8A)
+val ButtonGreenLabel = Color(0xFF1F2937)
 val AppAmber = Color(0xFFF59E0B)
 val AppError = Color(0xFFEF4444)
 

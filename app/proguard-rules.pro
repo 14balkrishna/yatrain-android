@@ -61,6 +61,11 @@
 -keep class kotlinx.coroutines.tasks.** { *; }
 -dontwarn kotlinx.coroutines.tasks.**
 
+# Mumbai local map — keep @JavascriptInterface methods in release builds
+-keepclassmembers class com.yatrain.app.ui.screens.local.LocalMapBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Google AdMob — ships its own consumer rules, but keep explicitly for safety
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.ads.** { *; }

@@ -14,6 +14,8 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.outlined.DirectionsRailway
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
+import com.yatrain.app.R
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +34,7 @@ import com.yatrain.app.models.PNRStatus
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yatrain.app.ui.screens.alerts.AlertsScreen
 import com.yatrain.app.ui.screens.profile.ProfileScreen
+import com.yatrain.app.ui.screens.local.LocalMapScreen
 import com.yatrain.app.ui.screens.search.SearchScreen
 import com.yatrain.app.ui.screens.search.SearchViewModel
 import com.yatrain.app.ui.screens.track.LiveTrainEntry
@@ -41,9 +44,13 @@ import com.yatrain.app.ui.theme.AppBackground
 
 enum class YatrainTab(
     val icon: ImageVector,
-    val iconFilled: ImageVector
+    val iconFilled: ImageVector,
+    val iconResId: Int? = null,
+    val iconFilledResId: Int? = null
 ) {
     STATION(Icons.Outlined.DirectionsRailway, Icons.Filled.DirectionsRailway),
+    LOCAL(  Icons.Outlined.Tram,              Icons.Filled.Tram,
+            R.drawable.ic_local_tab,          R.drawable.ic_local_tab_filled),
     TRACK(  Icons.Outlined.Map,               Icons.Filled.Map),
     SLEEP(  Icons.Outlined.Notifications,     Icons.Filled.Notifications),
     YOU(    Icons.Outlined.AccountCircle,     Icons.Filled.AccountCircle),
@@ -52,10 +59,21 @@ enum class YatrainTab(
 @Composable
 fun MainScreen() {
     var selectedTab  by remember { mutableStateOf(YatrainTab.STATION) }
+    // What the Local map should open with ("See on Map" route, or a timetable train to track);
+    // cleared once the user leaves the Local tab.
+    var localMapLink by remember { mutableStateOf<Map<String, String>?>(null) }
+    LaunchedEffect(selectedTab) { if (selectedTab != YatrainTab.LOCAL) localMapLink = null }
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tabBarHeight  = 80.dp + navBarPadding + 16.dp
 
-    // Shared ViewModels — same instances used by their screens and navigation callbacks
+    // Open LOCAL tab from an arrival-alarm notification
+    val hostActivity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (hostActivity?.intent?.getStringExtra(com.yatrain.app.services.local.LocalArrivalAlarms.EXTRA_OPEN_TAB) == "LOCAL")
+            selectedTab = YatrainTab.LOCAL
+    }
+
+    // Shared ViewModels
     val trackViewModel: TrackViewModel = viewModel()
     val searchViewModel: SearchViewModel = viewModel()
     val popularTrains by searchViewModel.popularTrains.collectAsStateWithLifecycle()
@@ -106,9 +124,19 @@ fun MainScreen() {
                 YatrainTab.STATION -> SearchScreen(
                     viewModel         = searchViewModel,
                     onNavigateToTrack = { n, p -> navigateToTrack(n, p) },
-                    onViewAll         = navigateToTrackList
+                    onViewAll         = navigateToTrackList,
+                    onNavigateToLocal = { selectedTab = YatrainTab.LOCAL },
+                    onSeeRouteOnMap   = { from, to, plan ->
+                        localMapLink = mapOf("from" to from, "to" to to) + (if (plan) mapOf("plan" to "1") else emptyMap())
+                        selectedTab = YatrainTab.LOCAL
+                    },
+                    onTrackTrainOnMap = { at, to, dep, num ->
+                        localMapLink = mapOf("track_at" to at, "track_to" to to, "track_dep" to dep) + (num?.let { mapOf("track" to it) } ?: emptyMap())
+                        selectedTab = YatrainTab.LOCAL
+                    }
                 )
                 YatrainTab.TRACK   -> TrackScreen(viewModel = trackViewModel)
+                YatrainTab.LOCAL   -> LocalMapScreen(linkParams = localMapLink)
                 YatrainTab.SLEEP   -> AlertsScreen(
                     onTrackTrain = { number -> navigateToTrack(number, null) },
                     onSearchPnr  = { pnr -> navigateToSearchWithPnr(pnr) }
@@ -174,6 +202,7 @@ private fun RowScope.TabItem(
     val label = when (tab) {
         YatrainTab.STATION -> strings.tabStation
         YatrainTab.TRACK   -> strings.tabTrack
+        YatrainTab.LOCAL   -> strings.tabLocal
         YatrainTab.SLEEP   -> strings.tabSleep
         YatrainTab.YOU     -> strings.tabYou
     }
@@ -199,12 +228,22 @@ private fun RowScope.TabItem(
             )
             .padding(vertical = 6.dp)
     ) {
-        Icon(
-            imageVector        = if (selected) tab.iconFilled else tab.icon,
-            contentDescription = label,
-            tint               = Color.White.copy(alpha = alpha),
-            modifier           = Modifier.size(24.dp)
-        )
+        val resId = if (selected) (tab.iconFilledResId ?: tab.iconResId) else tab.iconResId
+        if (resId != null) {
+            Icon(
+                painter            = painterResource(resId),
+                contentDescription = label,
+                tint               = Color.White.copy(alpha = alpha),
+                modifier           = Modifier.size(24.dp)
+            )
+        } else {
+            Icon(
+                imageVector        = if (selected) tab.iconFilled else tab.icon,
+                contentDescription = label,
+                tint               = Color.White.copy(alpha = alpha),
+                modifier           = Modifier.size(24.dp)
+            )
+        }
         Spacer(Modifier.height(3.dp))
         Text(
             text       = label,

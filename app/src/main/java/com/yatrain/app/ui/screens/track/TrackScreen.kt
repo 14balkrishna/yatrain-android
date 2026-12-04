@@ -4,12 +4,18 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.annotation.SuppressLint
 import android.location.LocationManager
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.delay
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -62,12 +69,15 @@ import com.yatrain.app.ui.screens.subscription.ProPaywallSheet
 import com.yatrain.app.ui.screens.subscription.SubscriptionViewModel
 import com.yatrain.app.ui.theme.*
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle as UiTextStyle
 
 // ── Platform metadata ─────────────────────────────────────────────────────────
 
 private data class PlatformInfo(val platforms: Int, val fobs: Int)
 
-private fun platformInfo(code: String) = when (code.uppercase()) {
+private fun platformInfo(code: String): PlatformInfo? = when (code.uppercase()) {
     "NDLS"         -> PlatformInfo(16, 5)
     "MMCT", "BCT"  -> PlatformInfo(8, 3)
     "BVI"          -> PlatformInfo(6, 2)
@@ -78,26 +88,17 @@ private fun platformInfo(code: String) = when (code.uppercase()) {
     "KOTA"         -> PlatformInfo(5, 2)
     "SWM"          -> PlatformInfo(3, 1)
     "NAD"          -> PlatformInfo(2, 1)
-    else           -> PlatformInfo(4, 2)
+    else           -> null
 }
 
-private data class Amenity(val label: String, val location: String, val icon: ImageVector)
-
-private val defaultAmenities = listOf(
-    Amenity("Main Exit",      "Near PF 1",       Icons.Outlined.ExitToApp),
-    Amenity("Waiting Room",   "Near PF 1",       Icons.Outlined.Weekend),
-    Amenity("Drinking Water", "Near PF 1",       Icons.Outlined.WaterDrop),
-    Amenity("Restrooms",      "Near PF 2",       Icons.Outlined.Wc),
-    Amenity("Food Stalls",    "Near PF 3",       Icons.Outlined.Restaurant),
-    Amenity("ATM",            "Main Concourse",  Icons.Outlined.AccountBalance),
-    Amenity("Prepaid Taxi",   "Outside PF 1",    Icons.Outlined.LocalTaxi),
-)
 
 // ── Main screen ───────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
+fun TrackScreen(
+    viewModel: TrackViewModel = viewModel()
+) {
     val query           by viewModel.query.collectAsStateWithLifecycle()
     val trainResult     by viewModel.trainResult.collectAsStateWithLifecycle()
     val schedule        by viewModel.schedule.collectAsStateWithLifecycle()
@@ -133,6 +134,7 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
 
     val listState = rememberLazyListState()
     val showStatusScrim by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    val showGoTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     val statusBarScrimColor by animateColorAsState(
         targetValue    = if (showStatusScrim) AppBackground else Color.Transparent,
         animationSpec  = tween(150),
@@ -389,6 +391,13 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
                         }
                     )
                 }
+
+                item {
+                    com.yatrain.app.ui.components.AdBannerCarousel(
+                        isPro    = isPro,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
                 return@LazyColumn
             }
 
@@ -427,7 +436,7 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50.dp))
-                            .background(Color(0xFF22C55E))
+                            .background(ButtonGreen)
                             .clickable(enabled = !isLocating) {
                                 val hasPerm = ContextCompat.checkSelfPermission(
                                     context, Manifest.permission.ACCESS_COARSE_LOCATION
@@ -446,11 +455,11 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (isLocating) {
-                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(color = ButtonGreenLabel, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Outlined.DownloadForOffline, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.DownloadForOffline, null, tint = ButtonGreenLabel, modifier = Modifier.size(16.dp))
                         }
-                        Text(LocalStrings.current.liveTrainsBtn, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(LocalStrings.current.liveTrainsBtn, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ButtonGreenLabel)
                     }
                 }
             }
@@ -557,6 +566,32 @@ fun TrackScreen(viewModel: TrackViewModel = viewModel()) {
             hostState = snackbarHostState,
             modifier  = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
         )
+
+        // Go-to-top button — appears after scrolling down
+        AnimatedVisibility(
+            visible  = showGoTop,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 80.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null
+                    ) { scope.launch { listState.animateScrollToItem(0) } },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector        = Icons.Outlined.KeyboardArrowUp,
+                    contentDescription = "Go to top",
+                    tint               = AppNavy,
+                    modifier           = Modifier.size(24.dp)
+                )
+            }
+        }
     }
 
     // Alert picker bottom sheet
@@ -1707,13 +1742,11 @@ private fun StationMapSheet(station: Station, onDismiss: () -> Unit) {
     var toExpanded   by remember { mutableStateOf(false) }
     val context      = LocalContext.current
 
-    val platformOptions = (1..info.platforms).toList()
-
     val sSm = LocalStrings.current
     val walkMinutes = when {
-        fromPlatform == toPlatform                     -> 1
+        fromPlatform == toPlatform                       -> 1
         kotlin.math.abs(fromPlatform - toPlatform) <= 2 -> 3
-        else                                           -> 5
+        else                                             -> 5
     }
     val walkDesc = when {
         fromPlatform == toPlatform -> sSm.samePlatformWalk
@@ -1745,152 +1778,140 @@ private fun StationMapSheet(station: Station, onDismiss: () -> Unit) {
             Text(sSm.platformNavigation, fontSize = 10.sp, letterSpacing = 1.5.sp, color = Color(0xFF005BA2), fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(station.name.orEmpty(), fontSize = 30.sp, fontWeight = FontWeight.Black, color = AppNavy)
-            Text("${info.platforms} platforms  ·  ${info.fobs} foot-over-bridges", fontSize = 13.sp, color = AppMuted)
+            if (info != null) {
+                Text("${info.platforms} platforms  ·  ${info.fobs} foot-over-bridges", fontSize = 13.sp, color = AppMuted)
+            }
 
-            Spacer(Modifier.height(20.dp))
+            if (info != null) {
+                val platformOptions = (1..info.platforms).toList()
 
-            // Platform pickers
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment     = Alignment.Top
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(sSm.imOnLabel, fontSize = 9.sp, letterSpacing = 1.sp, color = AppMuted, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    ExposedDropdownMenuBox(
-                        expanded        = fromExpanded,
-                        onExpandedChange = { fromExpanded = it }
-                    ) {
-                        OutlinedTextField(
-                            value        = "${sSm.platformLabel} $fromPlatform",
-                            onValueChange = {},
-                            readOnly     = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(fromExpanded) },
-                            modifier     = Modifier.menuAnchor().fillMaxWidth(),
-                            shape        = RoundedCornerShape(12.dp),
-                            colors       = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor   = AppNavy,
-                                unfocusedBorderColor = AppBorder,
-                                focusedTextColor     = AppNavy,
-                                unfocusedTextColor   = AppNavy
-                            )
-                        )
-                        ExposedDropdownMenu(expanded = fromExpanded, onDismissRequest = { fromExpanded = false }) {
-                            platformOptions.forEach { pf ->
-                                DropdownMenuItem(
-                                    text    = { Text("${sSm.platformLabel} $pf") },
-                                    onClick = { fromPlatform = pf; fromExpanded = false }
+                Spacer(Modifier.height(20.dp))
+
+                // Platform pickers
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment     = Alignment.Top
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(sSm.imOnLabel, fontSize = 9.sp, letterSpacing = 1.sp, color = AppMuted, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        ExposedDropdownMenuBox(
+                            expanded         = fromExpanded,
+                            onExpandedChange = { fromExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value         = "${sSm.platformLabel} $fromPlatform",
+                                onValueChange = {},
+                                readOnly      = true,
+                                trailingIcon  = { ExposedDropdownMenuDefaults.TrailingIcon(fromExpanded) },
+                                modifier      = Modifier.menuAnchor().fillMaxWidth(),
+                                shape         = RoundedCornerShape(12.dp),
+                                colors        = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor   = AppNavy,
+                                    unfocusedBorderColor = AppBorder,
+                                    focusedTextColor     = AppNavy,
+                                    unfocusedTextColor   = AppNavy
                                 )
+                            )
+                            ExposedDropdownMenu(expanded = fromExpanded, onDismissRequest = { fromExpanded = false }) {
+                                platformOptions.forEach { pf ->
+                                    DropdownMenuItem(
+                                        text    = { Text("${sSm.platformLabel} $pf") },
+                                        onClick = { fromPlatform = pf; fromExpanded = false }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        Modifier.padding(top = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.ArrowForward, null, tint = AppOrange)
+                    }
+
+                    Column(Modifier.weight(1f)) {
+                        Text(sSm.takeMeToLabel, fontSize = 9.sp, letterSpacing = 1.sp, color = AppMuted, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        ExposedDropdownMenuBox(
+                            expanded         = toExpanded,
+                            onExpandedChange = { toExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value         = "${sSm.platformLabel} $toPlatform",
+                                onValueChange = {},
+                                readOnly      = true,
+                                trailingIcon  = { ExposedDropdownMenuDefaults.TrailingIcon(toExpanded) },
+                                modifier      = Modifier.menuAnchor().fillMaxWidth(),
+                                shape         = RoundedCornerShape(12.dp),
+                                colors        = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor   = AppNavy,
+                                    unfocusedBorderColor = AppBorder,
+                                    focusedTextColor     = AppNavy,
+                                    unfocusedTextColor   = AppNavy
+                                )
+                            )
+                            ExposedDropdownMenu(expanded = toExpanded, onDismissRequest = { toExpanded = false }) {
+                                platformOptions.forEach { pf ->
+                                    DropdownMenuItem(
+                                        text    = { Text("${sSm.platformLabel} $pf") },
+                                        onClick = { toPlatform = pf; toExpanded = false }
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Box(
-                    Modifier.padding(top = 32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.ArrowForward, null, tint = AppOrange)
-                }
+                Spacer(Modifier.height(12.dp))
 
-                Column(Modifier.weight(1f)) {
-                    Text(sSm.takeMeToLabel, fontSize = 9.sp, letterSpacing = 1.sp, color = AppMuted, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    ExposedDropdownMenuBox(
-                        expanded         = toExpanded,
-                        onExpandedChange = { toExpanded = it }
-                    ) {
-                        OutlinedTextField(
-                            value         = "${sSm.platformLabel} $toPlatform",
-                            onValueChange = {},
-                            readOnly      = true,
-                            trailingIcon  = { ExposedDropdownMenuDefaults.TrailingIcon(toExpanded) },
-                            modifier      = Modifier.menuAnchor().fillMaxWidth(),
-                            shape         = RoundedCornerShape(12.dp),
-                            colors        = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor   = AppNavy,
-                                unfocusedBorderColor = AppBorder,
-                                focusedTextColor     = AppNavy,
-                                unfocusedTextColor   = AppNavy
-                            )
-                        )
-                        ExposedDropdownMenu(expanded = toExpanded, onDismissRequest = { toExpanded = false }) {
-                            platformOptions.forEach { pf ->
-                                DropdownMenuItem(
-                                    text    = { Text("${sSm.platformLabel} $pf") },
-                                    onClick = { toPlatform = pf; toExpanded = false }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Walk time card
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(AppOrange.copy(0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.DirectionsWalk, null, tint = AppOrange, modifier = Modifier.size(22.dp))
-                }
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text("~$walkMinutes ${sSm.walkMinutes}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppNavy)
-                    Text(walkDesc, fontSize = 12.sp, color = AppMuted)
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Station schematic
-            Card(
-                modifier  = Modifier.fillMaxWidth(),
-                shape     = RoundedCornerShape(16.dp),
-                colors    = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(0.dp)
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(sSm.stationSchematic, fontSize = 9.sp, letterSpacing = 1.2.sp, color = AppMuted, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(12.dp))
-                    PlatformSchematic(
-                        platformCount  = info.platforms.coerceAtMost(8), // cap for display
-                        fobCount       = info.fobs,
-                        activePlatform = fromPlatform,
-                        targetPlatform = toPlatform,
-                        modifier       = Modifier.fillMaxWidth().height(220.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Amenities
-            Text(sSm.onThisStation, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppNavy)
-            Spacer(Modifier.height(8.dp))
-            defaultAmenities.forEach { amenity ->
+                // Walk time card
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(amenity.icon, null, tint = AppNavy, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(amenity.label, fontSize = 14.sp, color = AppNavy, modifier = Modifier.weight(1f))
-                    Text(amenity.location, fontSize = 12.sp, color = AppMuted)
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).background(AppOrange.copy(0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.DirectionsWalk, null, tint = AppOrange, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("~$walkMinutes ${sSm.walkMinutes}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppNavy)
+                        Text(walkDesc, fontSize = 12.sp, color = AppMuted)
+                    }
                 }
-                HorizontalDivider(color = AppBorder, thickness = 0.5.dp)
+
+                Spacer(Modifier.height(16.dp))
+
+                // Station schematic
+                Card(
+                    modifier  = Modifier.fillMaxWidth(),
+                    shape     = RoundedCornerShape(16.dp),
+                    colors    = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(0.dp)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(sSm.stationSchematic, fontSize = 9.sp, letterSpacing = 1.2.sp, color = AppMuted, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        PlatformSchematic(
+                            platformCount  = info.platforms.coerceAtMost(8),
+                            fobCount       = info.fobs,
+                            activePlatform = fromPlatform,
+                            targetPlatform = toPlatform,
+                            modifier       = Modifier.fillMaxWidth().height(220.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
             }
 
             // View in Google Maps CTA

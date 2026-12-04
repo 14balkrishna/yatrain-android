@@ -63,6 +63,25 @@
             </intent-filter>
         </receiver>
 
+        <!-- Mumbai local map: arrival alarms (fire, dismiss, reschedule after reboot) -->
+        <receiver
+            android:name=".services.local.LocalArrivalReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Mumbai local: daily train reminder (native AlarmManager, no third-party app) -->
+        <receiver
+            android:name=".services.local.MlDailyAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.yatrain.app.action.ML_DAILY_ALARM_FIRE" />
+            </intent-filter>
+        </receiver>
+
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${GOOGLE_MAPS_API_KEY}" />

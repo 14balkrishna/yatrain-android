@@ -40,10 +40,20 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.annotation.SuppressLint
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.tasks.CancellationTokenSource
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +62,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,6 +78,7 @@ import com.yatrain.app.ui.screens.track.StationInfo
 import com.yatrain.app.ui.screens.track.stationNameFor
 import com.yatrain.app.i18n.LocalStrings
 import com.yatrain.app.i18n.localTrainName
+import com.yatrain.app.R
 import com.yatrain.app.ui.components.HeroSection
 import com.yatrain.app.ui.components.ProBannerCard
 import com.yatrain.app.ui.screens.subscription.ProPaywallSheet
@@ -83,7 +96,10 @@ import kotlinx.coroutines.launch
 fun SearchScreen(
     viewModel: SearchViewModel = viewModel(),
     onNavigateToTrack: (String, PNRStatus?) -> Unit = { _, _ -> },
-    onViewAll: () -> Unit = {}
+    onViewAll: () -> Unit = {},
+    onNavigateToLocal: () -> Unit = {},
+    onSeeRouteOnMap: (from: String, to: String, plan: Boolean) -> Unit = { _, _, _ -> },
+    onTrackTrainOnMap: (at: String, to: String, dep: String, trainNumber: String?) -> Unit = { _, _, _, _ -> }
 ) {
     val query              by viewModel.query.collectAsStateWithLifecycle()
     val results            by viewModel.results.collectAsStateWithLifecycle()
@@ -120,13 +136,100 @@ fun SearchScreen(
     val betweenLoading        by viewModel.betweenLoading.collectAsStateWithLifecycle()
     val betweenError          by viewModel.betweenError.collectAsStateWithLifecycle()
 
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager       = LocalFocusManager.current
-    val snackbarHostState  = remember { SnackbarHostState() }
-    val scope              = rememberCoroutineScope()
-    var showPaywall        by remember { mutableStateOf(false) }
+
+    // ── Mumbai Local ViewModel ────────────────────────────────────────────────
+    val mlViewModel: MumbaiLocalViewModel = viewModel()
+    val mlFromQuery      by mlViewModel.fromQuery.collectAsStateWithLifecycle()
+    val mlToQuery        by mlViewModel.toQuery.collectAsStateWithLifecycle()
+    val mlFromStation    by mlViewModel.fromStation.collectAsStateWithLifecycle()
+    val mlToStation      by mlViewModel.toStation.collectAsStateWithLifecycle()
+    val mlFromSuggestions by mlViewModel.fromSuggestions.collectAsStateWithLifecycle()
+    val mlToSuggestions  by mlViewModel.toSuggestions.collectAsStateWithLifecycle()
+    val mlDepartures     by mlViewModel.departures.collectAsStateWithLifecycle()
+    val mlIsLoadingLive      by mlViewModel.isLoadingLive.collectAsStateWithLifecycle()
+    val mlBoardLabel         by mlViewModel.boardLabel.collectAsStateWithLifecycle()
+    val mlBoardError         by mlViewModel.boardError.collectAsStateWithLifecycle()
+    val mlAwaitingLoc        by mlViewModel.awaitingLocation.collectAsStateWithLifecycle()
+    val mlSelectedDeparture  by mlViewModel.selectedDeparture.collectAsStateWithLifecycle()
+    val mlRouteOptions       by mlViewModel.routeOptions.collectAsStateWithLifecycle()
+    val mlSelectedRoute      by mlViewModel.selectedRoute.collectAsStateWithLifecycle()
+
+    val context             = LocalContext.current
+    val fusedClient         = remember { LocationServices.getFusedLocationProviderClient(context) }
+    val keyboardController  = LocalSoftwareKeyboardController.current
+    val focusManager        = LocalFocusManager.current
+    val snackbarHostState   = remember { SnackbarHostState() }
+    val scope               = rememberCoroutineScope()
+    var showPaywall         by remember { mutableStateOf(false) }
     val subViewModel: SubscriptionViewModel = viewModel()
-    val isPro              by subViewModel.isPro.collectAsStateWithLifecycle()
+    val isPro               by subViewModel.isPro.collectAsStateWithLifecycle()
+
+    // ── Location helpers for Live Trains ─────────────────────────────────────
+    @SuppressLint("MissingPermission")
+    fun tryGetMlLocation() {
+        fusedClient.lastLocation.addOnCompleteListener { task ->
+            val last = task.result
+            if (last != null) {
+                // Any cached fix → trains appear instantly, no spinner
+                mlViewModel.onLocationResult(last.latitude, last.longitude)
+                // If cache is older than 5 min, refresh silently in the background
+                if (System.currentTimeMillis() - last.time > 5 * 60_000L) {
+                    val cts = CancellationTokenSource()
+                    fusedClient.getCurrentLocation(
+                        LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY, cts.token
+                    ).addOnSuccessListener { fresh ->
+                        if (fresh != null) mlViewModel.onLocationResult(fresh.latitude, fresh.longitude)
+                    }
+                }
+            } else {
+                // No cached fix at all — show spinner and wait for a fresh one
+                val cts = CancellationTokenSource()
+                mlViewModel.startLiveTrains()
+                scope.launch {
+                    delay(15_000L)
+                    cts.cancel()
+                    if (mlViewModel.awaitingLocation.value) mlViewModel.stopAwaitingLocation()
+                }
+                fusedClient.getCurrentLocation(
+                    LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY, cts.token
+                ).addOnSuccessListener { loc ->
+                    if (loc != null) mlViewModel.onLocationResult(loc.latitude, loc.longitude)
+                    else mlViewModel.stopAwaitingLocation()
+                }.addOnFailureListener { mlViewModel.stopAwaitingLocation() }
+            }
+        }.addOnFailureListener { mlViewModel.stopAwaitingLocation() }
+    }
+
+    val mlLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                      perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) tryGetMlLocation() else mlViewModel.stopAwaitingLocation()
+    }
+
+    // Auto-load: when ML tab becomes active, populate the board immediately
+    LaunchedEffect(homeTab) {
+        if (homeTab == HomeTab.MUMBAI_LOCAL &&
+            !mlViewModel.awaitingLocation.value &&
+            !mlViewModel.isLoadingLive.value) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            when {
+                mlViewModel.fromStation.value != null -> mlViewModel.refreshIfNeeded()
+                hasPerm -> tryGetMlLocation()  // manages spinner internally
+                else -> {
+                    // Auto-request location permission so the board populates on first open
+                    mlViewModel.startLiveTrains()
+                    mlLocationLauncher.launch(arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ))
+                }
+            }
+        }
+    }
 
     LaunchedEffect(snackMsg) {
         snackMsg?.let {
@@ -182,6 +285,8 @@ fun SearchScreen(
         BetweenResultsView(
             fromName      = fromStation?.name ?: fromQuery,
             toName        = toStation?.name ?: toQuery,
+            fromCode      = fromStation?.code ?: "",
+            toCode        = toStation?.code ?: "",
             trains        = betweenResults,
             isLoading     = betweenLoading,
             error         = betweenError,
@@ -203,13 +308,19 @@ fun SearchScreen(
         ) {
             item {
                 val s = LocalStrings.current
-                HeroSection(eyebrow = s.homeEyebrow, title = s.homeTitle, titleAccent = s.homeAccent)
+                HeroSection(
+                    eyebrow       = s.homeEyebrow,
+                    title         = s.homeTitle,
+                    titleAccent   = s.homeAccent,
+                    backgroundRes = if (homeTab == HomeTab.MUMBAI_LOCAL) R.drawable.hero_bg_local else R.drawable.hero_bg
+                )
             }
 
             item {
                 TabbedSearchCard(
                     homeTab             = homeTab,
                     onTabChange         = { viewModel.setHomeTab(it) },
+                    // TRAIN tab state
                     fromQuery           = fromQuery,
                     toQuery             = toQuery,
                     fromStation         = fromStation,
@@ -221,11 +332,46 @@ fun SearchScreen(
                         keyboardController?.hide(); focusManager.clearFocus()
                         viewModel.searchBetween()
                     },
+                    // MUMBAI LOCAL tab state
+                    mlFromQuery         = mlFromQuery,
+                    mlToQuery           = mlToQuery,
+                    mlFromStation       = mlFromStation,
+                    mlToStation         = mlToStation,
+                    onMlFromQueryChange = { mlViewModel.onFromQueryChange(it) },
+                    onMlToQueryChange   = { mlViewModel.onToQueryChange(it) },
+                    onMlSwap            = { mlViewModel.swapStations() },
+                    // TICKETS+ tab state
                     ticketsQuery        = query,
                     onTicketsQueryChange = { viewModel.onQueryChange(it) },
                     onTicketsSearch     = { keyboardController?.hide(); focusManager.clearFocus(); viewModel.search() },
                     modifier            = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)
                 )
+            }
+
+            // MUMBAI LOCAL tab — ML station suggestions
+            if (homeTab == HomeTab.MUMBAI_LOCAL && mlFromSuggestions.isNotEmpty()) {
+                item {
+                    MlStationSuggestionsCard(
+                        suggestions = mlFromSuggestions,
+                        onSelect    = { station ->
+                            keyboardController?.hide(); focusManager.clearFocus()
+                            mlViewModel.onFromStationSelected(station)
+                        },
+                        modifier = Modifier.padding(horizontal = 18.dp).offset(y = (-6).dp)
+                    )
+                }
+            }
+            if (homeTab == HomeTab.MUMBAI_LOCAL && mlToSuggestions.isNotEmpty()) {
+                item {
+                    MlStationSuggestionsCard(
+                        suggestions = mlToSuggestions,
+                        onSelect    = { station ->
+                            keyboardController?.hide(); focusManager.clearFocus()
+                            mlViewModel.onToStationSelected(station)
+                        },
+                        modifier = Modifier.padding(horizontal = 18.dp).offset(y = (-6).dp)
+                    )
+                }
             }
 
             // TRAIN tab — From station suggestions
@@ -357,12 +503,6 @@ fun SearchScreen(
                         modifier = Modifier.padding(vertical = 4.dp)
                     )
                 }
-                item {
-                    com.yatrain.app.ui.components.AdBannerCarousel(
-                        isPro    = isPro,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
             } else if (selectedStation != null) {
                 item {
                     StationTrainsSection(
@@ -377,6 +517,12 @@ fun SearchScreen(
                         onClear = { viewModel.clearStationSelection() }
                     )
                 }
+                item {
+                    com.yatrain.app.ui.components.AdBannerCarousel(
+                        isPro    = isPro,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
             } else if (results.isNotEmpty()) {
                 items(results) { train ->
                     Box(Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
@@ -385,6 +531,12 @@ fun SearchScreen(
                             onTap = { keyboardController?.hide(); focusManager.clearFocus(); viewModel.onTrainCardTapped(train) }
                         )
                     }
+                }
+                item {
+                    com.yatrain.app.ui.components.AdBannerCarousel(
+                        isPro    = isPro,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
                 }
             } else if (query.length >= 3 && pnrResult == null && error == null
                        && stationSuggestions.isEmpty() && selectedStation == null) {
@@ -395,55 +547,90 @@ fun SearchScreen(
                     }
                 }
             } else if (stationSuggestions.isEmpty() && selectedStation == null) {
-                item {
-                    ProBannerCard(
-                        viewModel = subViewModel,
-                        onTap     = { showPaywall = true },
-                        modifier  = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                    )
-                }
-                item {
-                    PopularRightNowSection(
-                        trains    = popularTrains,
-                        isLoading = popularLoading,
-                        onViewAll = onViewAll,
-                        onTrainTap = { popularTrain ->
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            // Navigate to Track tab — TrackViewModel is pre-loaded there
-                            onNavigateToTrack(popularTrain.number, null)
-                        }
-                    )
-                }
-                item { YourTicketCard() }
-                item {
-                    if (isPro) {
-                        CoachMapCard(
-                            coachPnrInput  = coachPnrInput,
-                            coachPnrResult = coachPnrResult,
-                            isLoading      = coachPnrLoading,
-                            onPnrChange    = { viewModel.onCoachPnrChange(it) },
-                            onSearch       = { viewModel.searchCoachPnr() }
-                        )
-                    } else {
-                        ProLockedCard(
-                            title     = LocalStrings.current.proCoachFinder,
-                            onUpgrade = { showPaywall = true },
-                            modifier  = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                if (homeTab == HomeTab.MUMBAI_LOCAL) {
+                    item {
+                        MumbaiLocalDepartureSection(
+                            fromStation       = mlFromStation,
+                            toStation         = mlToStation,
+                            departures        = mlDepartures,
+                            routeOptions      = mlRouteOptions,
+                            isLoadingLive     = mlIsLoadingLive,
+                            boardLabel        = mlBoardLabel,
+                            awaitingLocation  = mlAwaitingLoc,
+                            selectedDeparture = mlSelectedDeparture,
+                            boardError        = mlBoardError,
+                            onAutoRefresh     = { mlViewModel.refreshIfNeeded() },
+                            onSelectDeparture = { mlViewModel.selectDeparture(it) },
+                            onSelectRoute     = { mlViewModel.selectRoute(it) },
+                            onLiveTrainsTap   = {
+
+                                keyboardController?.hide(); focusManager.clearFocus()
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    mlViewModel.startLiveTrains()
+                                    tryGetMlLocation()
+                                } else {
+                                    mlViewModel.startLiveTrains()
+                                    mlLocationLauncher.launch(arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    ))
+                                }
+                            }
                         )
                     }
-                }
-                item {
-                    com.yatrain.app.ui.components.AdBannerCarousel(
-                        isPro    = isPro,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
-                item {
-                    com.yatrain.app.ui.components.AdBannerCarousel(
-                        isPro    = isPro,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
+                    item {
+                        com.yatrain.app.ui.components.AdBannerCarousel(
+                            isPro    = isPro,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    item {
+                        ProBannerCard(
+                            viewModel = subViewModel,
+                            onTap     = { showPaywall = true },
+                            modifier  = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                        )
+                    }
+                    item {
+                        PopularRightNowSection(
+                            trains    = popularTrains,
+                            isLoading = popularLoading,
+                            onViewAll = onViewAll,
+                            onTrainTap = { popularTrain ->
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                onNavigateToTrack(popularTrain.number, null)
+                            }
+                        )
+                    }
+                    item { YourTicketCard() }
+                    item {
+                        if (isPro) {
+                            CoachMapCard(
+                                coachPnrInput  = coachPnrInput,
+                                coachPnrResult = coachPnrResult,
+                                isLoading      = coachPnrLoading,
+                                onPnrChange    = { viewModel.onCoachPnrChange(it) },
+                                onSearch       = { viewModel.searchCoachPnr() }
+                            )
+                        } else {
+                            ProLockedCard(
+                                title     = LocalStrings.current.proCoachFinder,
+                                onUpgrade = { showPaywall = true },
+                                modifier  = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    item {
+                        com.yatrain.app.ui.components.AdBannerCarousel(
+                            isPro    = isPro,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -456,6 +643,39 @@ fun SearchScreen(
 
     if (showPaywall) {
         ProPaywallSheet(viewModel = subViewModel, onDismiss = { showPaywall = false })
+    }
+
+    mlSelectedDeparture?.let { selDep ->
+        MumbaiLocalDetailSheet(
+            dep          = selDep,
+            fromStation  = mlFromStation,
+            onDismiss    = { mlViewModel.clearSelectedDeparture() },
+            onTrackTrain = {
+                val d = selDep      // captured: onDismiss() clears the selection before this runs
+                val at = mlFromStation
+                // The timetable has no train numbers: the map matches station + destination + time on RailRadar.
+                // Real RailRadar rows carry the train number, so the map can focus that exact train.
+                if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${d.destinationCode}|${d.destination}", d.departureStr, d.trainNumber)
+                else onNavigateToLocal()
+            }
+        )
+    }
+
+    mlSelectedRoute?.let { selRoute ->
+        MlRouteDetailSheet(
+            route    = selRoute,
+            nowMins  = currentDayMinutes(),
+            onDismiss = { mlViewModel.clearSelectedRoute() },
+            onSeeOnMap = {
+                val r = selRoute    // captured: onDismiss() clears the selection before this runs
+                // "CODE|Name": the map matches by station code first, then by name
+                onSeeRouteOnMap("${r.from.code}|${r.from.name}", "${r.to.code}|${r.to.name}", false)
+            },
+            onPlanJourney = {
+                val r = selRoute    // captured: onDismiss() clears the selection before this runs
+                onSeeRouteOnMap("${r.from.code}|${r.from.name}", "${r.to.code}|${r.to.name}", true)
+            }
+        )
     }
 }
 
@@ -524,6 +744,7 @@ fun SearchPill(
 fun TabbedSearchCard(
     homeTab: HomeTab,
     onTabChange: (HomeTab) -> Unit,
+    // TRAIN tab
     fromQuery: String,
     toQuery: String,
     fromStation: StationInfo?,
@@ -532,6 +753,15 @@ fun TabbedSearchCard(
     onToQueryChange: (String) -> Unit,
     onSwap: () -> Unit,
     onFindTrain: () -> Unit,
+    // MUMBAI LOCAL tab
+    mlFromQuery: String = "",
+    mlToQuery: String = "",
+    mlFromStation: MlStation? = null,
+    mlToStation: MlStation? = null,
+    onMlFromQueryChange: (String) -> Unit = {},
+    onMlToQueryChange: (String) -> Unit = {},
+    onMlSwap: () -> Unit = {},
+    // TICKETS+ tab
     ticketsQuery: String,
     onTicketsQueryChange: (String) -> Unit,
     onTicketsSearch: () -> Unit,
@@ -554,7 +784,11 @@ fun TabbedSearchCard(
                     .background(Color(0xFFF1F3F6)),
                 horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                listOf(HomeTab.TRAIN to s.tabTrain, HomeTab.TICKETS_PLUS to s.tabTicketPlus).forEach { (tab, label) ->
+                listOf(
+                    Triple(HomeTab.MUMBAI_LOCAL, s.tabMumbaiLocal, Icons.Outlined.Tram),
+                    Triple(HomeTab.TRAIN,        s.tabTrain,       Icons.Outlined.DirectionsRailway),
+                    Triple(HomeTab.TICKETS_PLUS, s.tabTicketPlus,  Icons.Outlined.ConfirmationNumber)
+                ).forEach { (tab, label, icon) ->
                     val selected = homeTab == tab
                     Box(
                         modifier = Modifier
@@ -568,14 +802,14 @@ fun TabbedSearchCard(
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Icon(
-                                imageVector = if (tab == HomeTab.TRAIN) Icons.Outlined.DirectionsRailway else Icons.Outlined.ConfirmationNumber,
+                                imageVector = icon,
                                 contentDescription = null,
                                 tint = if (selected) Color.White else AppNavy,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else AppNavy)
+                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else AppNavy)
                         }
                     }
                 }
@@ -583,7 +817,38 @@ fun TabbedSearchCard(
 
             Spacer(Modifier.height(12.dp))
 
-            if (homeTab == HomeTab.TRAIN) {
+            if (homeTab == HomeTab.MUMBAI_LOCAL) {
+                // ── MUMBAI LOCAL tab: ML-scoped From / swap / To ─────────────
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StationInputField(
+                        query    = mlFromQuery,
+                        label    = s.fromLabel,
+                        hint     = s.mlStationHint,
+                        onChange = onMlFromQueryChange,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(AppNavy)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null, onClick = onMlSwap
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    StationInputField(
+                        query    = mlToQuery,
+                        label    = s.toLabel,
+                        hint     = s.mlToStationHint,
+                        onChange = onMlToQueryChange,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else if (homeTab == HomeTab.TRAIN) {
                 // ── TRAIN tab: From / swap / To / Find ───────────────────────
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StationInputField(
@@ -607,14 +872,17 @@ fun TabbedSearchCard(
                         Icon(Icons.Outlined.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     StationInputField(
-                        query     = toQuery,
-                        label     = s.toLabel,
-                        hint      = s.stationCodeHint,
-                        onChange  = onToQueryChange,
-                        modifier  = Modifier.weight(1f)
+                        query       = toQuery,
+                        label       = s.toLabel,
+                        hint        = s.stationCodeHint,
+                        onChange    = onToQueryChange,
+                        imeAction   = ImeAction.Search,
+                        onImeAction = onFindTrain,
+                        modifier    = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(2.dp))
-                    val canFind = fromStation != null && toStation != null
+                    val canFind = (fromStation != null || fromQuery.length >= 2) &&
+                                  (toStation   != null || toQuery.length   >= 2)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -673,6 +941,8 @@ private fun StationInputField(
     label: String,
     hint: String,
     onChange: (String) -> Unit,
+    imeAction: ImeAction = ImeAction.Next,
+    onImeAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val borderColor = if (query.isNotEmpty()) AppNavy.copy(alpha = 0.5f) else Color(0xFFE5E7EB)
@@ -681,27 +951,51 @@ private fun StationInputField(
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
             .background(Color.White)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             Icon(Icons.Outlined.LocationOn, null, tint = AppNavy, modifier = Modifier.size(12.dp))
             Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AppNavy, letterSpacing = 0.5.sp)
         }
-        BasicTextField(
-            value           = query,
-            onValueChange   = onChange,
-            singleLine      = true,
-            textStyle       = TextStyle(fontSize = 13.sp, color = Color(0xFF1F2937)),
-            cursorBrush     = SolidColor(AppNavy),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier        = Modifier.fillMaxWidth(),
-            decorationBox   = { inner ->
-                Box {
-                    if (query.isEmpty()) Text(hint, fontSize = 12.sp, color = Color(0xFF9CA3AF))
-                    inner()
+        Row(
+            modifier          = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicTextField(
+                value           = query,
+                onValueChange   = onChange,
+                singleLine      = true,
+                textStyle       = TextStyle(fontSize = 13.sp, color = Color(0xFF1F2937)),
+                cursorBrush     = SolidColor(AppNavy),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onImeAction?.invoke() },
+                    onDone   = { onImeAction?.invoke() },
+                    onGo     = { onImeAction?.invoke() }
+                ),
+                modifier        = Modifier.weight(1f),
+                decorationBox   = { inner ->
+                    Box {
+                        if (query.isEmpty()) Text(hint, fontSize = 12.sp, color = Color(0xFF9CA3AF))
+                        inner()
+                    }
                 }
+            )
+            if (query.isNotEmpty()) {
+                Icon(
+                    Icons.Filled.Clear,
+                    contentDescription = "Clear",
+                    tint     = Color(0xFFB0B7C3),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onChange("") }
+                )
+                Spacer(Modifier.width(2.dp))
             }
-        )
+        }
     }
 }
 
@@ -713,12 +1007,15 @@ private fun StationInputField(
 private fun BetweenResultsView(
     fromName: String,
     toName: String,
+    fromCode: String = "",
+    toCode: String = "",
     trains: List<BetweenTrain>,
     isLoading: Boolean,
     error: String?,
     onTrainTap: (BetweenTrain) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -772,10 +1069,74 @@ private fun BetweenResultsView(
                     contentPadding        = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement   = Arrangement.spacedBy(10.dp)
                 ) {
+                    item {
+                        IrctcBookingCard(
+                            fromCode = fromCode,
+                            toCode   = toCode,
+                            fromName = fromName,
+                            toName   = toName,
+                            context  = context
+                        )
+                    }
                     items(trains) { train ->
                         BetweenTrainCard(train = train, onTap = { onTrainTap(train) })
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IrctcBookingCard(
+    fromCode: String,
+    toCode:   String,
+    fromName: String,
+    toName:   String,
+    context:  android.content.Context
+) {
+    val irctcUrl = buildString {
+        append("https://www.irctc.co.in/nget/train-search")
+        if (fromCode.isNotBlank() && toCode.isNotBlank()) {
+            append("?srcStn=${Uri.encode(fromCode)}&destStn=${Uri.encode(toCode)}")
+        }
+    }
+    Card(
+        modifier  = Modifier.fillMaxWidth(),
+        shape     = RoundedCornerShape(14.dp),
+        colors    = CardDefaults.cardColors(containerColor = Color(0xFFFFF8F0)),
+        border    = BorderStroke(1.dp, Color(0xFFFFD580)),
+        elevation = CardDefaults.cardElevation(0.dp)
+    ) {
+        Row(
+            modifier          = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    "Book Reserved Seat",
+                    fontSize   = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color      = Color(0xFF7B4F00)
+                )
+                Text(
+                    "Sleeper · 3AC · 2AC · Tatkal · ${fromName.uppercase()} → ${toName.uppercase()}",
+                    fontSize = 11.sp,
+                    color    = Color(0xFFB87333),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Button(
+                onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(irctcUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                },
+                shape  = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF8C00), contentColor = Color.White)
+            ) {
+                Text("Book on IRCTC", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1006,6 +1367,545 @@ private fun YourTicketCard() {
         }
     }
     Spacer(Modifier.height(12.dp))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Mumbai Local departure board
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun MumbaiLocalDepartureSection(
+    fromStation: MlStation?,
+    toStation: MlStation? = null,
+    departures: List<MlDeparture>,
+    routeOptions: List<MlRouteOption> = emptyList(),
+    isLoadingLive: Boolean,
+    boardLabel: MlBoardLabel,
+    awaitingLocation: Boolean,
+    onLiveTrainsTap: () -> Unit,
+    selectedDeparture: MlDeparture? = null,
+    onSelectDeparture: (MlDeparture) -> Unit = {},
+    onSelectRoute: (MlRouteOption) -> Unit = {},
+    boardError: String? = null,
+    onAutoRefresh: () -> Unit = {}
+) {
+    // Live board refreshes every 60 s, only while this section is on screen (keeps RailRadar calls down)
+    LaunchedEffect(fromStation?.code) {
+        if (fromStation == null) return@LaunchedEffect
+        while (true) { delay(60_000L); onAutoRefresh() }
+    }
+    val s        = LocalStrings.current
+    val ledAmber = Color(0xFFFFB300)
+    val ledGreen = Color(0xFF00E676)
+    val boardBg  = Color(0xFF0A0A0A)
+    var nowMins  by remember { mutableIntStateOf(currentDayMinutes()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMins = currentDayMinutes()
+        }
+    }
+
+    val boardLabelText = when (val lbl = boardLabel) {
+        is MlBoardLabel.PickStation -> s.mlPickStation
+        is MlBoardLabel.Live        -> "Live · ${lbl.stationName} · ${s.mlUpdatedAt} ${lbl.hhmm}"
+        is MlBoardLabel.Route       -> "${lbl.fromName}  →  ${lbl.toName}"
+        is MlBoardLabel.Stale       -> "${lbl.stationName}  ·  ${s.mlShowingLastUpdate}"
+        is MlBoardLabel.LoadError   -> "${lbl.stationName}  ·  ${s.mlCouldntLoad}"
+    }
+
+    Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+        Row(
+            modifier              = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalAlignment     = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(s.mlBoardHeader, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                    color = AppNavy, letterSpacing = 0.5.sp)
+                Text(boardLabelText, fontSize = 11.sp, color = AppOrange)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(if (awaitingLocation || isLoadingLive) Color(0xFF555555) else ButtonGreen)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !awaitingLocation && !isLoadingLive,
+                        onClick = onLiveTrainsTap
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isLoadingLive || awaitingLocation) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Outlined.Download, null, tint = ButtonGreenLabel, modifier = Modifier.size(14.dp))
+                        Text(
+                            if (fromStation != null) s.mlRefreshBtn else s.mlLiveTrainsButton,
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ButtonGreenLabel
+                        )
+                    }
+                }
+            }
+        }
+
+        if (fromStation == null) {
+            Box(
+                modifier         = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(boardBg).height(120.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (awaitingLocation || isLoadingLive) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier    = Modifier.size(22.dp),
+                            color       = ledAmber.copy(0.8f),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            s.mlDetectingLocation,
+                            fontFamily = LedFontFamily,
+                            color      = ledAmber.copy(0.7f),
+                            fontSize   = 15.sp
+                        )
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            s.mlEnterDeparture,
+                            fontFamily = LedFontFamily,
+                            color      = ledAmber.copy(0.6f),
+                            fontSize   = 16.sp,
+                            textAlign  = TextAlign.Center,
+                            modifier   = Modifier.padding(horizontal = 16.dp)
+                        )
+                        Text(
+                            s.mlTapLiveTrains,
+                            fontFamily = LedFontFamily,
+                            color      = ledAmber.copy(0.4f),
+                            fontSize   = 13.sp,
+                            textAlign  = TextAlign.Center,
+                            modifier   = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            }
+        } else if (routeOptions.isNotEmpty()) {
+            // ── Route planning mode ──────────────────────────────────────────
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                routeOptions.forEachIndexed { idx, route ->
+                    MlRouteCard(
+                        route    = route,
+                        nowMins  = nowMins,
+                        isFirst  = idx == 0,
+                        onClick  = { onSelectRoute(route) }
+                    )
+                }
+                if (fromStation != null && toStation != null) {
+                    MlFareCard(
+                        from     = fromStation,
+                        to       = toStation,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        } else {
+            // ── Station indicator board (real trains from RailRadar) ─────────
+            MlIndicatorBoard(
+                departures        = departures,
+                error             = boardError,
+                loading           = isLoadingLive,
+                selectedDeparture = selectedDeparture,
+                onSelect          = onSelectDeparture
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Station indicator board — styled after Mumbai platform displays
+// ─────────────────────────────────────────────────────────────────────────────
+
+private val BoardBlack  = Color(0xFF07090C)
+private val BoardFrame  = Color(0xFF2A2F36)
+private val LedYellow   = Color(0xFFFFD21F)   // slow / not stated
+private val LedCyan     = Color(0xFF4FD4FF)   // fast
+private val LedRed      = Color(0xFFFF3B30)
+private val HeaderGold  = Color(0xFFE8C547)
+
+/** LED look for NEI LED V2: Android's synthetic bold thickens the single-dot strokes, a soft glow in the LED colour. */
+private fun ledStyle(color: Color, size: TextUnit) = TextStyle(
+    fontFamily = TimetableLedFontFamily, fontWeight = FontWeight.Bold, fontSize = size, color = color,
+    shadow = Shadow(color = color.copy(alpha = 0.65f), blurRadius = 10f)
+)
+
+@Composable
+private fun MlIndicatorBoard(
+    departures: List<MlDeparture>,
+    error: String?,
+    loading: Boolean,
+    selectedDeparture: MlDeparture?,
+    onSelect: (MlDeparture) -> Unit
+) {
+    val s = LocalStrings.current
+    var clock by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val ist = java.time.ZoneId.of("Asia/Kolkata")
+        while (true) {
+            val t = java.time.LocalTime.now(ist)
+            clock = "%02d:%02d:%02d".format(t.hour, t.minute, t.second)
+            delay(1000L - (System.currentTimeMillis() % 1000))
+        }
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(BoardBlack)
+            .border(3.dp, BoardFrame, shape)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+    ) {
+        // Header strip (gold outline, like the station board)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, HeaderGold.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BoardHeader(s.mlColPf, Modifier.width(32.dp))
+            BoardHeader(s.mlColDest, Modifier.weight(1f), TextAlign.Start)
+            BoardHeader(s.mlColTime, Modifier.width(62.dp))
+            BoardHeader(s.mlColLate, Modifier.width(40.dp))
+            BoardHeader(s.mlColSf, Modifier.width(28.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+
+        when {
+            departures.isEmpty() && loading -> BoardMessage(s.mlLoadingTrains, LedYellow)
+            departures.isEmpty() && error != null -> {
+                BoardMessage(s.mlCouldntLoad.uppercase(), LedRed)
+                Text(s.mlRailRadarNote,
+                    fontSize = 11.sp, color = Color(0xFF9AA4B2), textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+            departures.isEmpty() -> BoardMessage(s.mlNoTrains2h, LedYellow)
+            else -> departures.forEach { dep ->
+                BoardRow(dep, selected = selectedDeparture == dep, onClick = { onSelect(dep) })
+            }
+        }
+        if (departures.isNotEmpty() && error != null) {
+            Text("⚠ ${s.mlCouldntLoad} — ${s.mlShowingLastUpdate}", fontSize = 11.sp, color = LedRed,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp))
+        }
+
+        // Red LED clock + legend
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Text(s.mlSlowLegend, fontFamily = TimetableLedFontFamily, fontSize = 12.sp, color = LedYellow)
+                Spacer(Modifier.width(10.dp))
+                Text(s.mlFastLegend, fontFamily = TimetableLedFontFamily, fontSize = 12.sp, color = LedCyan)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFF4F4F4))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(clock, style = ledStyle(LedRed, 18.sp).copy(shadow = null), letterSpacing = 1.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoardHeader(text: String, modifier: Modifier, align: TextAlign = TextAlign.Center) {
+    Text(text, modifier = modifier, style = ledStyle(HeaderGold, 12.sp).copy(shadow = null),
+        letterSpacing = 1.sp, textAlign = align, maxLines = 1)
+}
+
+@Composable
+private fun BoardMessage(text: String, color: Color) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
+        // NEI LED V2 has no dashes/ellipsis glyphs: map them to ones it has
+        Text(text.replace('—', '-').replace('–', '-').replace("…", "..."), style = ledStyle(color, 15.sp),
+            textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun BoardRow(dep: MlDeparture, selected: Boolean, onClick: () -> Unit) {
+    val led = if (dep.isFast == true) LedCyan else LedYellow
+    val late = dep.delayMinutes
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .then(if (selected) Modifier.background(Color.White.copy(alpha = 0.08f)) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(dep.platformText ?: "-", modifier = Modifier.width(32.dp), style = ledStyle(led, 30.sp),
+            textAlign = TextAlign.Center, maxLines = 1)
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(dep.destination.uppercase(), style = ledStyle(led, 22.sp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (dep.isAc) {
+                    Spacer(Modifier.width(4.dp))
+                    Text("AC", fontFamily = TimetableLedFontFamily, fontSize = 11.sp, color = BoardBlack,
+                        modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(led).padding(horizontal = 3.dp))
+                }
+            }
+            dep.trainNumber?.let {
+                Text(it, fontSize = 10.sp, color = led.copy(alpha = 0.55f), letterSpacing = 1.sp)
+            }
+        }
+        Text("%02d:%02d".format(dep.departureMins / 60, dep.departureMins % 60), modifier = Modifier.width(62.dp),
+            style = ledStyle(led, 22.sp), textAlign = TextAlign.Center)
+        Text(when { late == null -> "--"; late <= 0 -> "00"; else -> "%02d".format(late.coerceAtMost(99)) },
+            modifier = Modifier.width(40.dp), style = ledStyle(if (late != null && late >= 5) LedRed else led, 22.sp),
+            textAlign = TextAlign.Center)
+        Text(when (dep.isFast) { true -> "F"; false -> "S"; null -> "-" }, modifier = Modifier.width(28.dp),
+            style = ledStyle(led, 22.sp), textAlign = TextAlign.Center)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Route option card (shown when both From + To stations are selected)
+// ─────────────────────────────────────────────────────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MlRouteCard(
+    route:   MlRouteOption,
+    nowMins: Int,
+    isFirst: Boolean,
+    onClick: () -> Unit
+) {
+    val s         = LocalStrings.current
+    var showFare  by remember { mutableStateOf(false) }
+    val minsAway  = route.firstDepartureMins - nowMins
+    val etaGreen  = Color(0xFF1B8A4A)
+    val etaAmber  = Color(0xFFF57C00)
+    val etaColor  = if (minsAway <= 2) etaGreen else etaAmber
+    val etaText   = if (minsAway <= 0) s.mlNow else "${minsAway} ${s.mlMinUnit}"
+    val cardShape = RoundedCornerShape(12.dp)
+
+    fun MlLine.chipColor() = when (this) {
+        MlLine.WESTERN -> Color(0xFFFF8C00)
+        MlLine.CENTRAL -> Color(0xFF7B68EE)
+        MlLine.HARBOUR -> Color(0xFF00ACC1)
+    }
+
+    Card(
+        modifier  = Modifier.fillMaxWidth(),
+        shape     = cardShape,
+        colors    = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border    = if (isFirst) BorderStroke(1.5.dp, etaGreen.copy(0.5f)) else
+                        BorderStroke(1.dp, Color(0xFFEEEEEE)),
+        onClick   = onClick
+    ) {
+        Column(
+            modifier            = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Row 1: line chips + total time + ETA badge
+            Row(
+                modifier              = Modifier.fillMaxWidth(),
+                verticalAlignment     = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment     = Alignment.CenterVertically
+                ) {
+                    route.legs.map { it.line }.distinct().forEachIndexed { i, line ->
+                        if (i > 0) Text("→", fontFamily = LedFontFamily, color = Color(0xFF999999), fontSize = 13.sp)
+                        val lineName = when (line) {
+                            MlLine.WESTERN -> s.mlLineWestern
+                            MlLine.CENTRAL -> s.mlLineCentral
+                            MlLine.HARBOUR -> s.mlLineHarbour
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50.dp))
+                                .background(line.chipColor().copy(0.13f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                lineName,
+                                fontFamily = LedFontFamily,
+                                fontSize   = 14.sp,
+                                color      = line.chipColor()
+                            )
+                        }
+                    }
+                    if (route.legs.any { it.isFast == true }) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50.dp))
+                                .background(LedCyan.copy(0.15f))
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text("F", fontFamily = LedFontFamily, fontSize = 13.sp, color = LedCyan)
+                        }
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment     = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${route.totalMins} min",
+                        fontFamily = LedFontFamily,
+                        fontSize   = 15.sp,
+                        color      = Color(0xFF666666)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(etaColor.copy(0.12f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(etaText, fontFamily = LedFontFamily, fontSize = 14.sp, color = etaColor)
+                    }
+                }
+            }
+
+            // Row 2: From · departure time · arrow · To station
+            Row(
+                modifier          = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    route.from.name,
+                    fontFamily = LedFontFamily,
+                    fontSize   = 18.sp,
+                    color      = AppNavy,
+                    modifier   = Modifier.weight(1f),
+                    maxLines   = 1,
+                    overflow   = TextOverflow.Ellipsis
+                )
+                Text(
+                    route.firstDepartureStr,
+                    fontFamily = LedFontFamily,
+                    fontSize   = 18.sp,
+                    color      = AppOrange
+                )
+                Text("  →  ", fontFamily = LedFontFamily, fontSize = 15.sp, color = Color(0xFF999999))
+                Text(
+                    route.to.name,
+                    fontFamily = LedFontFamily,
+                    fontSize   = 18.sp,
+                    color      = AppNavy.copy(alpha = 0.75f),
+                    modifier   = Modifier.weight(1f),
+                    maxLines   = 1,
+                    overflow   = TextOverflow.Ellipsis
+                )
+            }
+
+            // Row 3: interchange summary
+            val subText = if (route.interchangeCount > 0) {
+                val names = route.segments
+                    .filterIsInstance<MlRouteSegment.Walk>()
+                    .joinToString(" · ") { it.info.toName }
+                "${s.mlChangeAt} $names  ·  ${route.interchangeCount} ${if (route.interchangeCount > 1) s.mlInterchanges else s.mlInterchange}"
+            } else {
+                s.mlDirect
+            }
+            Text(subText, fontFamily = LedFontFamily, fontSize = 14.sp, color = Color(0xFF888888))
+
+            // Row 4: inline fare + Check Fare button
+            val fareResult = remember(route.from.code, route.to.code) { calculateMlFare(route.from, route.to) }
+            if (fareResult != null) {
+                HorizontalDivider(color = Color(0xFFF0F0F0), modifier = Modifier.padding(top = 4.dp))
+                Row(
+                    modifier              = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment     = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "₹${fareResult.second.single}  ·  ${s.mlFare2ndClass}  ·  ~${"%.0f".format(fareResult.distanceKm)} km",
+                            fontFamily = LedFontFamily,
+                            fontSize   = 13.sp,
+                            color      = AppNavy.copy(alpha = 0.65f)
+                        )
+                        Text(
+                            "⚠ ${s.mlFareApprox}",
+                            fontFamily = LedFontFamily,
+                            fontSize   = 10.sp,
+                            color      = Color(0xFFF57C00).copy(alpha = 0.75f)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 10.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1B8A4A))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication        = null
+                            ) { showFare = true }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            s.mlCheckFares,
+                            fontFamily = LedFontFamily,
+                            fontSize   = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color      = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Check Fare overlay ────────────────────────────────────────────────────
+    if (showFare) {
+        ModalBottomSheet(
+            onDismissRequest = { showFare = false },
+            sheetState       = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor   = AppNavy,
+            dragHandle = {
+                Box(
+                    modifier         = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier.width(36.dp).height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.30f))
+                    )
+                }
+            }
+        ) {
+            MlFareOverlay(
+                from    = route.from,
+                to      = route.to,
+                onBack  = { showFare = false },
+                onClose = { showFare = false }
+            )
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2595,6 +3495,13 @@ private fun RouteDetailView(
                 onAlertTap   = { onAlertTap(station) }
             )
         }
+
+        item {
+            com.yatrain.app.ui.components.AdBannerCarousel(
+                isPro    = isPro,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+        }
     }
 
     AnimatedVisibility(
@@ -3010,6 +3917,53 @@ private fun ProLockedCard(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(s.upgradeToPro, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Mumbai Local station typeahead suggestions dropdown
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+fun MlStationSuggestionsCard(
+    suggestions: List<MlStation>,
+    onSelect:    (MlStation) -> Unit,
+    modifier:    Modifier = Modifier
+) {
+    Card(
+        modifier  = modifier.fillMaxWidth(),
+        shape     = RoundedCornerShape(16.dp),
+        colors    = CardDefaults.cardColors(containerColor = Color.White),
+        border    = BorderStroke(1.dp, AppBorder),
+        elevation = CardDefaults.cardElevation(12.dp)
+    ) {
+        Column {
+            suggestions.forEachIndexed { i, station ->
+                if (i > 0) HorizontalDivider(color = AppBorder, thickness = 0.5.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(station) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment     = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier         = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1B8A4A).copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Tram, null, tint = Color(0xFF1B8A4A), modifier = Modifier.size(18.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(station.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            color = AppNavy, maxLines = 1)
+                        Text("${station.code}  ·  ${station.line.displayName}", fontSize = 12.sp, color = AppMuted)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, tint = AppOrange, modifier = Modifier.size(16.dp))
+                }
             }
         }
     }

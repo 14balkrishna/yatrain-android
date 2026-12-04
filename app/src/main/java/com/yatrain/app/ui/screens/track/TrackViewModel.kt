@@ -105,6 +105,36 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPNRContext(pnr: PNRStatus?) { _pnrContext.value = pnr?.sanitized() }
 
+    // ── Raw (English) data for re-translation on language change ─────────────
+    private var rawLiveTrains:  List<LiveTrainEntry> = emptyList()
+    private var rawSchedule:    List<Station>        = emptyList()
+    private var rawTrainResult: Train?               = null
+
+    init {
+        // Re-translate cached data whenever a language change completes (overlay dismisses)
+        viewModelScope.launch {
+            var prevTarget: String? = null
+            MlKitTranslator.targetLangCode.collect { target ->
+                if (prevTarget != null && target == null) retranslateAll()
+                prevTarget = target
+            }
+        }
+    }
+
+    private suspend fun retranslateAll() {
+        if (rawLiveTrains.isNotEmpty())
+            _liveTrains.value = rawLiveTrains.withTranslatedNames()
+        if (rawSchedule.isNotEmpty())
+            _schedule.value = rawSchedule.withTranslatedNames()
+        rawTrainResult?.let { t ->
+            _trainResult.value = t.copy(
+                name        = MlKitTranslator.translate(t.name.orEmpty()),
+                source      = MlKitTranslator.translate(t.source.orEmpty()),
+                destination = MlKitTranslator.translate(t.destination.orEmpty())
+            )
+        }
+    }
+
     private var searchJob: Job? = null
 
     private fun isTrainNumber(q: String) = q.length in 4..5 && q.all { it.isDigit() }
@@ -145,7 +175,9 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
         _detectedStation.value = null
         _isLocating.value = false
         _showingPopularTrains.value = true
-        _liveTrains.value = entries.sortedBy { sortKey(it) }
+        val sorted = entries.sortedBy { sortKey(it) }
+        rawLiveTrains = sorted
+        viewModelScope.launch { _liveTrains.value = sorted.withTranslatedNames() }
     }
 
     /** Called from the screen once location permission is confirmed and a fix is available. */
@@ -162,7 +194,9 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
                     val r = api.getTrainsAtStation(station.code)
                     val trains = r.getOrNull()
                     if (trains != null) {
-                        _liveTrains.value = trains.map { mapApiTrain(it) }.withTranslatedNames()
+                        val mapped = trains.map { mapApiTrain(it) }
+                        rawLiveTrains = mapped
+                        _liveTrains.value = mapped.withTranslatedNames()
                     } else {
                         _error.value = r.exceptionOrNull().toUserMessage("Could not load trains. Check your connection.")
                     }
@@ -204,7 +238,9 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
                     val r = api.getTrainsAtStation(station.code)
                     val trains = r.getOrNull()
                     if (trains != null && trains.isNotEmpty()) {
-                        _liveTrains.value = trains.map { mapApiTrain(it) }.withTranslatedNames()
+                        val mapped = trains.map { mapApiTrain(it) }
+                        rawLiveTrains = mapped
+                        _liveTrains.value = mapped.withTranslatedNames()
                     } else if (trains == null) {
                         _error.value = r.exceptionOrNull().toUserMessage("Could not load trains. Check your connection.")
                     }
@@ -308,7 +344,9 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
                     val r = api.getTrainsAtStation(station.code)
                     val trains = r.getOrNull()
                     if (trains != null && trains.isNotEmpty()) {
-                        _liveTrains.value = trains.map { mapApiTrain(it) }.withTranslatedNames()
+                        val mapped = trains.map { mapApiTrain(it) }
+                        rawLiveTrains = mapped
+                        _liveTrains.value = mapped.withTranslatedNames()
                     } else if (trains == null) {
                         _error.value = r.exceptionOrNull().toUserMessage("Could not load trains for ${station.name}.")
                     }
@@ -358,6 +396,7 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
             val searchR = api.searchTrains(trainNumber)
             val firstTrain = searchR.getOrNull()?.firstOrNull()
             if (firstTrain != null) {
+                rawTrainResult = firstTrain
                 _trainResult.value = firstTrain.copy(
                     name        = MlKitTranslator.translate(firstTrain.name.orEmpty()),
                     source      = MlKitTranslator.translate(firstTrain.source.orEmpty()),
@@ -382,7 +421,9 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     if (ts != null) {
-                        val translated = (ts.route ?: emptyList()).withTranslatedNames()
+                        val raw = ts.route ?: emptyList()
+                        rawSchedule = raw
+                        val translated = raw.withTranslatedNames()
                         _schedule.value = translated
                         // Prefer live station code for accuracy; fall back to time-based heuristic
                         val liveCode = live?.currentStationCode.orEmpty()
@@ -438,6 +479,7 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
         _isTrainSaved.value = false; _pnrContext.value = null; _pnrHintQuery.value = null
         _stationSuggestions.value = emptyList(); _trainSuggestions.value = emptyList()
         _liveDelay.value = 0; _liveSpeed.value = 0
+        rawTrainResult = null; rawSchedule = emptyList()
     }
 
     fun toggleSaveTrain() {

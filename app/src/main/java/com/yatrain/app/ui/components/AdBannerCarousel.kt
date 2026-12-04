@@ -28,10 +28,13 @@ import com.yatrain.app.ui.theme.AppNavy
 import com.yatrain.app.ui.theme.Zinc500
 import kotlinx.coroutines.delay
 
+// Google's official test banner ID — used in debug builds so ads always render on dev devices.
+// Real IDs (from secrets.properties) are used only in release builds.
+private const val TEST_BANNER_ID = "ca-app-pub-3940256099942544/6300978111"
 private val bannerUnitIds = listOf(
-    BuildConfig.ADMOB_BANNER_1,
-    BuildConfig.ADMOB_BANNER_2,
-    BuildConfig.ADMOB_BANNER_3,
+    if (BuildConfig.DEBUG) TEST_BANNER_ID else BuildConfig.ADMOB_BANNER_1,
+    if (BuildConfig.DEBUG) TEST_BANNER_ID else BuildConfig.ADMOB_BANNER_2,
+    if (BuildConfig.DEBUG) TEST_BANNER_ID else BuildConfig.ADMOB_BANNER_3,
 )
 
 // Auto-advancing banner carousel — 3 slots, 8-second rotation, hidden for Pro users.

@@ -5,9 +5,11 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.yatrain.app.models.BetweenTrain
 import com.yatrain.app.models.PNRStatus
 import com.yatrain.app.models.Station
 import com.yatrain.app.models.Train
+import com.yatrain.app.ui.screens.search.PopularTrain
 import com.yatrain.app.ui.screens.track.LiveTrainEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,16 @@ object MlKitTranslator {
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
+
+    // Overlay state — singleton so it's visible regardless of which ViewModel triggers setLanguage
+    private val _isTranslating  = MutableStateFlow(false)
+    val isTranslating: StateFlow<Boolean> = _isTranslating.asStateFlow()
+
+    private val _targetLangCode = MutableStateFlow<String?>(null)
+    val targetLangCode: StateFlow<String?> = _targetLangCode.asStateFlow()
+
+    fun startOverlay(code: String)  { _isTranslating.value = true;  _targetLangCode.value = code }
+    fun stopOverlay()               { _isTranslating.value = false; _targetLangCode.value = null }
 
     var currentLang: String = "en"
         private set
@@ -197,6 +209,50 @@ suspend fun PNRStatus.withTranslatedNames(): PNRStatus {
             boardingPoint   = MlKitTranslator.translate(boardingPoint.orEmpty()),
             reservationUpto = MlKitTranslator.translate(reservationUpto.orEmpty())
         )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        this
+    }
+}
+
+@JvmName("translateBetweenTrainList")
+suspend fun List<BetweenTrain>.withTranslatedNames(): List<BetweenTrain> {
+    if (MlKitTranslator.isEnglish) return this
+    return try {
+        coroutineScope {
+            map { t ->
+                async {
+                    t.copy(
+                        name        = MlKitTranslator.translate(t.name),
+                        source      = MlKitTranslator.translate(t.source),
+                        destination = MlKitTranslator.translate(t.destination)
+                    )
+                }
+            }.awaitAll()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        this
+    }
+}
+
+@JvmName("translatePopularTrainList")
+suspend fun List<PopularTrain>.withTranslatedNames(): List<PopularTrain> {
+    if (MlKitTranslator.isEnglish) return this
+    return try {
+        coroutineScope {
+            map { t ->
+                async {
+                    t.copy(
+                        name = MlKitTranslator.translate(t.name),
+                        from = MlKitTranslator.translate(t.from),
+                        to   = MlKitTranslator.translate(t.to)
+                    )
+                }
+            }.awaitAll()
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
