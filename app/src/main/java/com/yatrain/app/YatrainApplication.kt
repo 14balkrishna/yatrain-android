@@ -25,6 +25,8 @@ class YatrainApplication : Application() {
             )
         }
         MobileAds.initialize(this)
+        // Favourite-train alerts: make sure every enabled alert has its next occurrence scheduled.
+        com.yatrain.app.services.favourites.TrainFavouritesStore.reschedule(this)
         supabase = createSupabaseClient(
             supabaseUrl = BuildConfig.SUPABASE_URL,
             supabaseKey = BuildConfig.SUPABASE_ANON_KEY

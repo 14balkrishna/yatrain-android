@@ -1,0 +1,326 @@
+// LocalTrainsPanel.kt — Yatrain Android (port of iOS TrainsBetweenView.swift + list view default)
+//
+//  Local tab (Station screen):
+//  • Toolbar — departure time chip (defaults to now), sort (next to leave / earliest
+//    arrival / fastest; route only), fast / semi-fast / slow filter (only kinds present),
+//    list ⇄ LED indicator toggle. The LIST is the default (remembered).
+//  • Route mode (FROM → TO): one card per local — departs → arrives, duration, F/S, Pf,
+//    live delay, "Running now" only when RailRadar is tracking it, ♡ + alerts, and the
+//    intermediate stops loaded on demand.
+//  • Station mode: one card per departure (time, countdown, destination, Pf, F/S, delay).
+
+package com.yatrain.app.ui.screens.search
+
+import android.content.Context
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yatrain.app.i18n.LocalStrings
+import com.yatrain.app.i18n.StationNameL10n
+import com.yatrain.app.i18n.TrainNameL10n
+import com.yatrain.app.i18n.tr
+import com.yatrain.app.i18n.trf
+import com.yatrain.app.services.favourites.FavouriteTrain
+import com.yatrain.app.services.live.RailRadarLive
+import com.yatrain.app.services.local.MumbaiLocalNetwork
+import com.yatrain.app.ui.screens.favourites.FavouriteHeartButton
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+
+private val Navy = Color(0xFF0E1F4B)
+private val Blue = Color(0xFF1D4ED8)
+private val Orange = Color(0xFFF97316)
+private val Red = Color(0xFFDC2626)
+private val Zinc300 = Color(0xFFD1D5DB)
+private val Zinc400 = Color(0xFF9CA3AF)
+private val Zinc500 = Color(0xFF6B7280)
+private val Zinc600 = Color(0xFF4B5563)
+private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
+
+fun speedColor(s: BwSpeed) = when (s) { BwSpeed.FAST -> Color(0xFFE4572E); BwSpeed.SLOW -> Color(0xFF15803D); BwSpeed.SEMI -> Color(0xFFD97706); BwSpeed.ALL -> Navy }
+
+/** List (default) vs LED indicator board, remembered across launches. */
+@Composable
+fun rememberLocalListMode(): MutableState<Boolean> {
+    val c = LocalContext.current
+    val prefs = remember { c.getSharedPreferences("yatrain_local_view", Context.MODE_PRIVATE) }
+    val state = remember { mutableStateOf(prefs.getBoolean("list_view_v2", true)) }
+    LaunchedEffect(state.value) { prefs.edit().putBoolean("list_view_v2", state.value).apply() }
+    return state
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LocalToolbar(vm: MumbaiLocalViewModel, isRoute: Boolean, listMode: MutableState<Boolean>) {
+    val picked by vm.pickedTime.collectAsState()
+    val sort by vm.sort.collectAsState()
+    val speed by vm.speed.collectAsState()
+    val present by vm.speedsPresent.collectAsState()
+    var picking by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Navy).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Schedule, null, tint = Color.White, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp))
+                Text(picked?.let { trf("bw.leave_at", Instant.ofEpochMilli(it).atZone(IST).toLocalTime().toString().take(5)) } ?: tr("bw.now"),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFEEF2F8))) {
+                ModeButton(Icons.AutoMirrored.Filled.List, tr("bw.view_list"), listMode.value) { listMode.value = true }
+                ModeButton(Icons.Filled.ViewAgenda, tr("bw.view_board"), !listMode.value) { listMode.value = false }
+            }
+        }
+        val showChips = isRoute || speed != BwSpeed.ALL || present.any { it != BwSpeed.ALL }
+        if (showChips) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (isRoute) {
+                BwSort.values().forEach { s -> Chip(tr(s.key), Blue, sort == s) { vm.setSort(s) } }
+                Box(Modifier.width(1.dp).height(22.dp).background(Zinc300))
+            }
+            Chip(tr("bw.all"), Navy, speed == BwSpeed.ALL) { vm.setSpeed(BwSpeed.ALL) }
+            listOf(BwSpeed.FAST, BwSpeed.SEMI, BwSpeed.SLOW).forEach { s ->
+                if (s in present || speed == s) Chip(tr(s.key), speedColor(s), speed == s) { vm.setSpeed(s) }
+            }
+        }
+    }
+    if (picking) {
+        val now = LocalTime.now(IST)
+        val init = picked?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalTime() } ?: now
+        val state = rememberTimePickerState(init.hour, init.minute, is24Hour = false)
+        AlertDialog(onDismissRequest = { picking = false },
+            title = { Text(tr("bw.pick_time")) },
+            text = { TimePicker(state) },
+            confirmButton = { TextButton(onClick = {
+                val d = java.time.LocalDate.now(IST).atTime(state.hour, state.minute).atZone(IST).toInstant().toEpochMilli()
+                vm.setTime(d); picking = false }) { Text(tr("bw.done")) } },
+            dismissButton = { TextButton(onClick = { vm.setTime(null); picking = false }) { Text(tr("bw.reset_now")) } })
+    }
+}
+
+@Composable
+private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(width = 40.dp, height = 32.dp).clip(RoundedCornerShape(50)).background(if (on) Navy else Color.Transparent).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = if (on) Color.White else Navy, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun Chip(text: String, color: Color, on: Boolean, onClick: () -> Unit) {
+    Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else color,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) color else Color.White)
+            .border(if (on) 0.dp else 1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp))
+}
+
+@Composable
+private fun Badge(text: String, color: Color) =
+    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color.White,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 7.dp, vertical = 3.dp))
+
+@Composable
+private fun Outline(text: String) =
+    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Navy,
+        modifier = Modifier.border(1.dp, Navy.copy(alpha = 0.35f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
+
+@Composable
+private fun LiveOrTimetable(live: Boolean) {
+    if (live) Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF16A34A))); Spacer(Modifier.width(4.dp))
+        Text(tr("bw.running"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+    } else Text(tr("bw.timetable"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Zinc400)
+}
+
+// ── Route mode: trains between FROM and TO ─────────────────────────────────────
+
+@Composable
+fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit) {
+    val lang = LocalStrings.current.langCode
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when {
+            loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
+            rows.isEmpty() -> Text(tr("ml.no_trains_route"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+            else -> {
+                Text(trf("bw.count", rows.size), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
+                rows.forEach { r -> RouteCard(r, countdown, from, to, lang) { onOpen(r) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to: MlStation, lang: String, onOpen: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var stops by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }   // names, fallback?
+    LaunchedEffect(expanded) {
+        if (!expanded || stops != null) return@LaunchedEffect
+        val live = RailRadarLive.fetch(r.number)
+        val a = live?.stations?.indexOfFirst { it.code.equals(r.fromCode, true) } ?: -1
+        val b = live?.stations?.indexOfFirst { it.code.equals(r.toCode, true) } ?: -1
+        stops = if (live != null && a >= 0 && b > a) live.stations.subList(a, b + 1).filter { it.isStop != false }.map { it.name } to false
+        else {
+            // Every station on the line between them (labelled).
+            val na = MumbaiLocalNetwork.find(from.name) ?: MumbaiLocalNetwork.find(r.fromCode)
+            val nb = MumbaiLocalNetwork.find(to.name) ?: MumbaiLocalNetwork.find(r.toCode)
+            val run = MumbaiLocalNetwork.routes.firstOrNull { na != null && nb != null && na.id in it.stops && nb.id in it.stops }
+            val names = if (run != null && na != null && nb != null) {
+                val i = run.stops.indexOf(na.id); val j = run.stops.indexOf(nb.id)
+                (if (i <= j) run.stops.subList(i, j + 1) else run.stops.subList(j, i + 1).reversed()).mapNotNull { MumbaiLocalNetwork.station(it)?.name }
+            } else emptyList()
+            names to true
+        }
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Color(0xFFE5E9F2), RoundedCornerShape(16.dp))
+        .animateContentSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(r.departure, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
+                        Text(when { r.tomorrow -> tr("bw.tomorrow"); !countdown -> tr("bw.departs")
+                            r.minutes == 0 -> tr("live.due_now"); else -> trf("bw.in_min", r.minutes) },
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (countdown && !r.tomorrow && r.minutes <= 5) Red else Zinc500)
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(r.durationMin?.let { trf("bw.dur", it) } ?: "—", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(Blue))
+                            Box(Modifier.weight(1f).height(1.5.dp).background(Blue.copy(alpha = 0.35f)))
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(Orange))
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(r.arrival.ifBlank { "—" }, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
+                        Text(StationNameL10n.name(to.name, lang), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Zinc500, maxLines = 1)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (r.speed != BwSpeed.ALL) Badge(tr(r.speed.key), speedColor(r.speed))
+                    if (r.isAc) Badge("AC", Color(0xFF0891B2))
+                    if (r.platform.isNotBlank()) Outline(trf("bw.pf", r.platform))
+                    if (r.delay > 0) Badge("+" + trf("ml.r.min", r.delay), Red)
+                    LiveOrTimetable(r.live)
+                }
+                Text("${r.number} · " + trf("bw.towards", StationNameL10n.name(StationNameL10n.display(r.terminus), lang)),
+                    fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FavouriteHeartButton(r.number) {
+                FavouriteTrain(r.number, r.name.ifBlank { "Local ${r.number}" }, r.fromCode, from.name, r.toCode, to.name,
+                    r.departure, r.arrival, r.runningDays)
+            }
+        }
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Route, null, tint = Blue, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp))
+            Text(when { expanded -> tr("bw.hide_stops"); stops?.second == false -> trf("bw.n_stops", maxOf(0, stops!!.first.size - 1)); else -> tr("bw.show_stops") },
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Blue)
+            Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = Blue, modifier = Modifier.size(16.dp))
+        }
+        if (expanded) {
+            val st = stops
+            if (st == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
+                Text(tr("bw.stops_loading"), fontSize = 12.sp, color = Zinc500)
+            } else {
+                if (st.second) Text(tr(if (st.first.isEmpty()) "bw.stops_none" else "bw.stops_fallback"), fontSize = 11.sp, color = Zinc500)
+                st.first.forEachIndexed { i, n ->
+                    val end = i == 0 || i == st.first.lastIndex
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (end) Orange else Blue)); Spacer(Modifier.width(10.dp))
+                        Text(StationNameL10n.name(StationNameL10n.display(n), lang), fontSize = 13.sp,
+                            fontWeight = if (end) FontWeight.Bold else FontWeight.Normal, color = Color(0xFF1F2937))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Route rows in the LED indicator look. */
+fun LocalTrainRow.asDeparture(line: MlLine): MlDeparture {
+    val p = departure.replace(".", ":").split(":")
+    val mins = ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0)
+    return MlDeparture(destination = terminus, destinationCode = toCode, departureMins = mins, platform = platform.filter { it.isDigit() }.toIntOrNull() ?: 0,
+        line = line, trainNumber = number, trainName = name, delayMinutes = delay,
+        isFast = when (speed) { BwSpeed.FAST -> true; BwSpeed.SLOW -> false; else -> null }, isAc = isAc,
+        platformText = platform.ifBlank { null })
+}
+
+// ── Station mode: departures as cards (the default view) ───────────────────────
+
+@Composable
+fun LocalStationList(departures: List<MlDeparture>, speed: BwSpeed, fromCode: String, fromName: String, countdown: Boolean, onTap: (MlDeparture) -> Unit) {
+    val lang = LocalStrings.current.langCode
+    var nowMins by remember { mutableIntStateOf(currentDayMinutes()) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); nowMins = currentDayMinutes() } }
+    val shown = departures.filter { d ->
+        when (speed) { BwSpeed.ALL -> true; BwSpeed.FAST -> d.isFast == true; BwSpeed.SLOW -> d.isFast == false
+            BwSpeed.SEMI -> (d.trainName ?: "").uppercase().contains("SEMI") }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (shown.isEmpty()) Text(tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+        else Text(trf("bw.count", shown.size), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
+        shown.forEach { d ->
+            // Live expected time when known (a late train is still to come); a timetable time
+            // up to 90 min in the past is a late/departing train, not tomorrow's.
+            val ahead = d.expectedAtMs?.let { maxOf(0, ((it - System.currentTimeMillis()) / 60_000).toInt()) }
+                ?: ((d.departureMins - nowMins + 1440) % 1440).let { if (it > 1440 - 90) 0 else it }
+            val sp = when { (d.trainName ?: "").uppercase().contains("SEMI") -> BwSpeed.SEMI; d.isFast == true -> BwSpeed.FAST; d.isFast == false -> BwSpeed.SLOW; else -> BwSpeed.ALL }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Color(0xFFE5E9F2), RoundedCornerShape(16.dp))
+                .clickable { onTap(d) }.padding(14.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text(d.departureStr, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
+                            Text(if (!countdown) tr("bw.departs") else if (ahead == 0) tr("live.due_now") else trf("bw.in_min", ahead),
+                                fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (countdown && ahead <= 5) Red else Zinc500)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(StationNameL10n.name(StationNameL10n.display(d.destination), lang, d.destinationCode), fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold, color = Navy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (sp != BwSpeed.ALL) Badge(tr(sp.key), speedColor(sp))
+                        if (d.isAc) Badge("AC", Color(0xFF0891B2))
+                        (d.platformText ?: d.platform.takeIf { it > 0 }?.toString())?.let { Outline(trf("bw.pf", it)) }
+                        if ((d.delayMinutes ?: 0) > 0) Badge("+" + trf("ml.r.min", d.delayMinutes!!), Red)
+                        LiveOrTimetable(d.delayMinutes != null && countdown)
+                    }
+                    d.trainNumber?.let { no ->
+                        Text(no + (d.trainName?.takeIf { it.isNotBlank() }?.let { " · " + TrainNameL10n.name(it, lang) } ?: ""),
+                            fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                d.trainNumber?.let { no ->
+                    FavouriteHeartButton(no) {
+                        FavouriteTrain(no, d.trainName ?: "Local $no", fromCode, fromName, d.destinationCode,
+                            d.destination, d.departureStr, "")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -31,6 +31,7 @@ class LanguageViewModel(app: Application) : AndroidViewModel(app) {
                 .map { it[KEY_LANGUAGE] ?: "en" }
                 .collect { code ->
                     _languageCode.value = code
+                    AppLanguagePrefs.set(app, code)   // readable from alarm receivers
                     MlKitTranslator.prepare(code)   // download model on startup if needed
                 }
         }
@@ -51,4 +52,14 @@ class LanguageViewModel(app: Application) : AndroidViewModel(app) {
             MlKitTranslator.stopOverlay()
         }
     }
+}
+
+/** The app language mirrored into SharedPreferences so background code (alarm
+ *  receivers, notifications) can read it synchronously. */
+object AppLanguagePrefs {
+    private const val PREFS = "yatrain_app_language"
+    fun set(c: android.content.Context, code: String) =
+        c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putString("code", code).apply()
+    fun get(c: android.content.Context): String =
+        c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString("code", "en") ?: "en"
 }

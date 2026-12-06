@@ -77,6 +77,8 @@ import com.yatrain.app.ui.screens.track.LiveTrainEntry
 import com.yatrain.app.ui.screens.track.StationInfo
 import com.yatrain.app.ui.screens.track.stationNameFor
 import com.yatrain.app.i18n.LocalStrings
+import com.yatrain.app.i18n.StationNameL10n
+import com.yatrain.app.i18n.tr
 import com.yatrain.app.i18n.localTrainName
 import com.yatrain.app.R
 import com.yatrain.app.ui.components.HeroSection
@@ -135,6 +137,22 @@ fun SearchScreen(
     val betweenResults        by viewModel.betweenResults.collectAsStateWithLifecycle()
     val betweenLoading        by viewModel.betweenLoading.collectAsStateWithLifecycle()
     val betweenError          by viewModel.betweenError.collectAsStateWithLifecycle()
+    // Train (Express) tab: express trains at the nearest express station, from location + time (iOS parity)
+    val expressVm: ExpressNowViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val expressStation by expressVm.station.collectAsStateWithLifecycle()
+    var fromAutoFilled by remember { mutableStateOf(false) }
+    val langNow = LocalStrings.current.langCode
+    LaunchedEffect(expressStation?.code, langNow) {
+        val s = expressStation ?: return@LaunchedEffect
+        if (expressVm.isAuto && (fromQuery.isBlank() || fromAutoFilled)) {
+            viewModel.onFromStationSelected(s.copy(name = StationNameL10n.name(s.name, langNow, s.code)))
+            fromAutoFilled = true
+        }
+    }
+    LaunchedEffect(fromStation?.code) {
+        val f = fromStation ?: return@LaunchedEffect
+        if (!f.code.equals(expressStation?.code, true)) { fromAutoFilled = false; expressVm.setStation(f) }
+    }
 
 
     // ── Mumbai Local ViewModel ────────────────────────────────────────────────
@@ -560,6 +578,7 @@ fun SearchScreen(
                             selectedDeparture = mlSelectedDeparture,
                             boardError        = mlBoardError,
                             onAutoRefresh     = { mlViewModel.refreshIfNeeded() },
+                            vm                = mlViewModel,
                             onSelectDeparture = { mlViewModel.selectDeparture(it) },
                             onSelectRoute     = { mlViewModel.selectRoute(it) },
                             onLiveTrainsTap   = {
@@ -588,6 +607,12 @@ fun SearchScreen(
                         )
                     }
                 } else {
+                    if (homeTab == HomeTab.TRAIN) item {
+                        ExpressNowList(expressVm) { no ->
+                            keyboardController?.hide(); focusManager.clearFocus()
+                            onNavigateToTrack(no, null)
+                        }
+                    }
                     item {
                         ProBannerCard(
                             viewModel = subViewModel,
@@ -1079,7 +1104,18 @@ private fun BetweenResultsView(
                         )
                     }
                     items(trains) { train ->
-                        BetweenTrainCard(train = train, onTap = { onTrainTap(train) })
+                        BetweenTrainCard(train = train, onTap = { onTrainTap(train) }) {
+                            // ♡ favourite + recurring alerts (same as iOS)
+                            com.yatrain.app.ui.screens.favourites.FavouriteHeartButton(train.number) {
+                                val labels = listOf("M", "T", "W", "Th", "F", "Sa", "Su")
+                                com.yatrain.app.services.favourites.FavouriteTrain(
+                                    number = train.number, name = train.name,
+                                    fromCode = fromCode.ifBlank { train.sourceCode }, fromName = fromName.ifBlank { train.source },
+                                    toCode = toCode.ifBlank { train.destinationCode }, toName = toName.ifBlank { train.destination },
+                                    departure = train.departureTime, arrival = train.arrivalTime,
+                                    runningDays = if (train.runsOn.isEmpty()) emptyList() else labels.map { it in train.runsOn })
+                            }
+                        }
                     }
                 }
             }
@@ -1143,7 +1179,7 @@ private fun IrctcBookingCard(
 }
 
 @Composable
-private fun BetweenTrainCard(train: BetweenTrain, onTap: () -> Unit) {
+private fun BetweenTrainCard(train: BetweenTrain, onTap: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Card(
         modifier  = Modifier.fillMaxWidth(),
         shape     = RoundedCornerShape(14.dp),
@@ -1210,8 +1246,8 @@ private fun BetweenTrainCard(train: BetweenTrain, onTap: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Icon(Icons.Outlined.ChevronRight, null, tint = AppOrange, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            trailing()   // ♡ replaces the chevron (the whole card still opens the train)
         }
     }
 }
@@ -1387,7 +1423,8 @@ private fun MumbaiLocalDepartureSection(
     onSelectDeparture: (MlDeparture) -> Unit = {},
     onSelectRoute: (MlRouteOption) -> Unit = {},
     boardError: String? = null,
-    onAutoRefresh: () -> Unit = {}
+    onAutoRefresh: () -> Unit = {},
+    vm: MumbaiLocalViewModel? = null
 ) {
     // Live board refreshes every 60 s, only while this section is on screen (keeps RailRadar calls down)
     LaunchedEffect(fromStation?.code) {
@@ -1428,21 +1465,21 @@ private fun MumbaiLocalDepartureSection(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50.dp))
-                    .background(if (awaitingLocation || isLoadingLive) Color(0xFF555555) else ButtonGreen)
+                    .background(ButtonGreen)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        enabled = !awaitingLocation && !isLoadingLive,
-                        onClick = onLiveTrainsTap
+                        // Always tappable: every tap re-reads location (if automatic), the clock and the server.
+                        onClick = { if (vm != null && fromStation != null) vm.refreshNow(onLiveTrainsTap) else onLiveTrainsTap() }
                     )
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (isLoadingLive || awaitingLocation) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                } else {
+                val spinning = isLoadingLive || awaitingLocation || (vm?.refreshing?.collectAsState()?.value == true)
+                run {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(Icons.Outlined.Download, null, tint = ButtonGreenLabel, modifier = Modifier.size(14.dp))
+                        if (spinning) CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ButtonGreenLabel, strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.Refresh, null, tint = ButtonGreenLabel, modifier = Modifier.size(14.dp))
                         Text(
                             if (fromStation != null) s.mlRefreshBtn else s.mlLiveTrainsButton,
                             fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ButtonGreenLabel
@@ -1499,6 +1536,31 @@ private fun MumbaiLocalDepartureSection(
                     }
                 }
             }
+        } else if (vm != null) {
+            // ── iOS parity: time chip, sort, fast/slow, list (default) ⇄ indicator ─────
+            val listMode = rememberLocalListMode()
+            val picked by vm.pickedTime.collectAsState()
+            val speedSel by vm.speed.collectAsState()
+            LocalToolbar(vm, isRoute = toStation != null, listMode = listMode)
+            if (toStation != null) {
+                val rows by vm.betweenRows.collectAsState()
+                val bwLoading by vm.betweenLoading.collectAsState()
+                val openBest = { _: LocalTrainRow -> routeOptions.firstOrNull()?.let { onSelectRoute(it) }; Unit }
+                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openBest)
+                else MlIndicatorBoard(rows.map { it.asDeparture(fromStation.line) }, null, bwLoading, null) { d ->
+                    rows.firstOrNull { it.number == d.trainNumber }?.let(openBest) }
+                // Journey options with changes + fare (unchanged)
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    routeOptions.forEachIndexed { idx, route -> MlRouteCard(route = route, nowMins = nowMins, isFirst = idx == 0, onClick = { onSelectRoute(route) }) }
+                    MlFareCard(from = fromStation, to = toStation, modifier = Modifier.padding(top = 4.dp))
+                }
+            } else if (listMode.value) {
+                if (isLoadingLive && departures.isEmpty()) Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AppOrange) }
+                else LocalStationList(departures, speedSel, fromStation.code, fromStation.name, picked == null, onSelectDeparture)
+            } else {
+                MlIndicatorBoard(departures = departures, error = boardError, loading = isLoadingLive,
+                    selectedDeparture = selectedDeparture, onSelect = onSelectDeparture)
+            }
         } else if (routeOptions.isNotEmpty()) {
             // ── Route planning mode ──────────────────────────────────────────
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1538,19 +1600,19 @@ private fun MumbaiLocalDepartureSection(
 
 private val BoardBlack  = Color(0xFF07090C)
 private val BoardFrame  = Color(0xFF2A2F36)
-private val LedYellow   = Color(0xFFFFD21F)   // slow / not stated
-private val LedCyan     = Color(0xFF4FD4FF)   // fast
-private val LedRed      = Color(0xFFFF3B30)
-private val HeaderGold  = Color(0xFFE8C547)
+// ~10% lighter than the original LED colours, for readability (same values as iOS).
+private val LedYellow   = Color(0xFFFFD735)   // slow / not stated
+private val LedCyan     = Color(0xFF61D8FF)   // fast
+private val LedRed      = Color(0xFFFF4F45)
+private val HeaderGold  = Color(0xFFEACB59)
 
-/** LED look for NEI LED V2: Android's synthetic bold thickens the single-dot strokes, a soft glow in the LED colour. */
+/** LED look for NEI LED V2: Android's synthetic bold thickens the single-dot strokes. No glow — it blurred the digits. */
 private fun ledStyle(color: Color, size: TextUnit) = TextStyle(
-    fontFamily = TimetableLedFontFamily, fontWeight = FontWeight.Bold, fontSize = size, color = color,
-    shadow = Shadow(color = color.copy(alpha = 0.65f), blurRadius = 10f)
+    fontFamily = TimetableLedFontFamily, fontWeight = FontWeight.Bold, fontSize = size, color = color
 )
 
 @Composable
-private fun MlIndicatorBoard(
+internal fun MlIndicatorBoard(
     departures: List<MlDeparture>,
     error: String?,
     loading: Boolean,
@@ -1584,11 +1646,11 @@ private fun MlIndicatorBoard(
                 .padding(vertical = 6.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BoardHeader(s.mlColPf, Modifier.width(32.dp))
-            BoardHeader(s.mlColDest, Modifier.weight(1f), TextAlign.Start)
-            BoardHeader(s.mlColTime, Modifier.width(62.dp))
-            BoardHeader(s.mlColLate, Modifier.width(40.dp))
-            BoardHeader(s.mlColSf, Modifier.width(28.dp))
+            BoardHeader(tr("ml.led.h_pf"), Modifier.width(32.dp))
+            BoardHeader(tr("ml.led.h_dest"), Modifier.weight(1f).padding(start = 4.dp), TextAlign.Start)
+            BoardHeader(tr("ml.led.h_time"), Modifier.width(62.dp))
+            BoardHeader(tr("ml.led.h_late"), Modifier.width(40.dp))
+            BoardHeader(tr("ml.led.h_sf"), Modifier.width(28.dp))
         }
         Spacer(Modifier.height(6.dp))
 
@@ -1616,9 +1678,9 @@ private fun MlIndicatorBoard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Text(s.mlSlowLegend, fontFamily = TimetableLedFontFamily, fontSize = 12.sp, color = LedYellow)
+                Text(tr("ml.led.legend_s"), fontFamily = TimetableLedFontFamily, fontSize = 12.sp, color = LedYellow)
                 Spacer(Modifier.width(10.dp))
-                Text(s.mlFastLegend, fontFamily = TimetableLedFontFamily, fontSize = 12.sp, color = LedCyan)
+                Text(tr("ml.led.legend_f"), fontFamily = TimetableLedFontFamily, fontSize = 12.sp, color = LedCyan)
             }
             Box(
                 modifier = Modifier
@@ -1626,7 +1688,7 @@ private fun MlIndicatorBoard(
                     .background(Color(0xFFF4F4F4))
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
-                Text(clock, style = ledStyle(LedRed, 18.sp).copy(shadow = null), letterSpacing = 1.sp)
+                Text(clock, style = ledStyle(LedRed, 18.sp), letterSpacing = 1.sp)
             }
         }
     }
@@ -1634,8 +1696,11 @@ private fun MlIndicatorBoard(
 
 @Composable
 private fun BoardHeader(text: String, modifier: Modifier, align: TextAlign = TextAlign.Center) {
-    Text(text, modifier = modifier, style = ledStyle(HeaderGold, 12.sp).copy(shadow = null),
-        letterSpacing = 1.sp, textAlign = align, maxLines = 1)
+    // Regional headers are longer than "PF": shrink them to stay inside their column.
+    val size = if (align == TextAlign.Center && text.length > 4) 9.sp else 12.sp
+    Text(text, modifier = modifier, style = ledStyle(HeaderGold, size),
+        letterSpacing = if (text.any { it.code > 0x7F }) 0.sp else 1.sp, textAlign = align, maxLines = 1, softWrap = false,
+        overflow = TextOverflow.Clip)
 }
 
 @Composable
@@ -1664,7 +1729,11 @@ private fun BoardRow(dep: MlDeparture, selected: Boolean, onClick: () -> Unit) {
             textAlign = TextAlign.Center, maxLines = 1)
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(dep.destination.uppercase(), style = ledStyle(led, 22.sp),
+                // Regional script for the destination (the LED font has Latin glyphs only; the
+                // system font takes over for other scripts, as on iOS).
+                val lang = LocalStrings.current.langCode
+                Text(if (lang == "en") dep.destination.uppercase() else StationNameL10n.name(dep.destination, lang),
+                    style = ledStyle(led, 22.sp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (dep.isAc) {
                     Spacer(Modifier.width(4.dp))
@@ -1681,7 +1750,7 @@ private fun BoardRow(dep: MlDeparture, selected: Boolean, onClick: () -> Unit) {
         Text(when { late == null -> "--"; late <= 0 -> "00"; else -> "%02d".format(late.coerceAtMost(99)) },
             modifier = Modifier.width(40.dp), style = ledStyle(if (late != null && late >= 5) LedRed else led, 22.sp),
             textAlign = TextAlign.Center)
-        Text(when (dep.isFast) { true -> "F"; false -> "S"; null -> "-" }, modifier = Modifier.width(28.dp),
+        Text(when (dep.isFast) { true -> tr("ml.led.f"); false -> tr("ml.led.s"); null -> "-" }, modifier = Modifier.width(28.dp),
             style = ledStyle(led, 22.sp), textAlign = TextAlign.Center)
     }
 }
@@ -4124,7 +4193,17 @@ private fun StationTrainsSection(
                             color = AppBorder, thickness = 0.5.dp,
                             modifier = Modifier.padding(horizontal = 14.dp)
                         )
-                        StationTrainRow(train = train, onTap = { onTrainTap(train) })
+                        StationTrainRow(train = train, onTap = { onTrainTap(train) }) {
+                            com.yatrain.app.ui.screens.favourites.FavouriteHeartButton(train.number) {
+                                // Station board: board here; the destination time isn't in this listing.
+                                val dep = if (train.departure == "Last") train.arrival else train.departure
+                                com.yatrain.app.services.favourites.FavouriteTrain(
+                                    number = train.number, name = train.name,
+                                    fromCode = station.code, fromName = station.name,
+                                    toCode = train.toCode, toName = train.toName.ifBlank { train.toCode },
+                                    departure = dep.replace(".", ":"), arrival = "")
+                            }
+                        }
                     }
                 }
             }
@@ -4134,7 +4213,7 @@ private fun StationTrainsSection(
 }
 
 @Composable
-private fun StationTrainRow(train: LiveTrainEntry, onTap: () -> Unit) {
+private fun StationTrainRow(train: LiveTrainEntry, onTap: () -> Unit, trailing: @Composable () -> Unit = {}) {
     val isDelayed   = train.delayMin > 0
     val delayLabel  = if (isDelayed) "+${train.delayMin}m" else "On time"
     val delayColor  = if (isDelayed) Color(0xFFE53935) else Color(0xFF22C55E)
@@ -4187,5 +4266,6 @@ private fun StationTrainRow(train: LiveTrainEntry, onTap: () -> Unit) {
                 Icon(Icons.Outlined.ChevronRight, null, tint = AppOrange, modifier = Modifier.size(14.dp))
             }
         }
+        trailing()
     }
 }

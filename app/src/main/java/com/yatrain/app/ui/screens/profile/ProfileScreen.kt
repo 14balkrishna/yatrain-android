@@ -44,6 +44,12 @@ fun ProfileScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope             = rememberCoroutineScope()
     var showPaywall       by remember { mutableStateOf(false) }
+    var showFavourites    by remember { mutableStateOf(false) }
+    if (showFavourites) {
+        androidx.activity.compose.BackHandler { showFavourites = false }
+        com.yatrain.app.ui.screens.favourites.FavouriteTrainsScreen(onBack = { showFavourites = false })
+        return
+    }
     val subViewModel: SubscriptionViewModel = viewModel()
     val isPro by subViewModel.isPro.collectAsStateWithLifecycle()
 
@@ -88,6 +94,10 @@ fun ProfileScreen(
                     letterSpacing = 1.8.sp, color = AppNavy)
                 Spacer(Modifier.height(12.dp))
                 ProfileMenuCard {
+                    ProfileRow(Icons.Outlined.FavoriteBorder, com.yatrain.app.i18n.tr("fav.title")) {
+                        showFavourites = true
+                    }
+                    HorizontalDivider(color = AppBorder, thickness = 0.5.dp)
                     ProfileRow(Icons.Outlined.BookmarkBorder, s.savedTrainsMenu) {
                         onNavigateToSleep()
                     }

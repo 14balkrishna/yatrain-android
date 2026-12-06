@@ -66,15 +66,9 @@ private val trainTerms: List<Pair<String, Map<String, String>>> = listOf(
     ),
 )
 
-fun translateTrainName(name: String, langCode: String): String {
-    if (langCode == "en" || name.isBlank()) return name
-    var result = name
-    for ((english, translations) in trainTerms) {
-        val local = translations[langCode] ?: continue
-        result = result.replace(english, local, ignoreCase = true)
-    }
-    return result
-}
+// Same rule as iOS: translate only when every word is verified, else keep the
+// published English name (word-by-word swaps left half-English names).
+fun translateTrainName(name: String, langCode: String): String = TrainNameL10n.name(name, langCode)
 
 @Composable
 fun String.localTrainName(): String =

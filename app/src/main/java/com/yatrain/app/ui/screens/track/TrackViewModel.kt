@@ -167,6 +167,47 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
     private val _liveSpeed = MutableStateFlow(0)
     val liveSpeed: StateFlow<Int> = _liveSpeed.asStateFlow()
 
+    /** Whole route with live per-station data (RailRadar), or a timetable fallback. Same model as iOS. */
+    private val _live = MutableStateFlow<com.yatrain.app.services.live.LiveTrain?>(null)
+    val live: StateFlow<com.yatrain.app.services.live.LiveTrain?> = _live.asStateFlow()
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    /** Apply a fresh live status: one delay for every card, re-time alerts. */
+    private fun setLive(t: com.yatrain.app.services.live.LiveTrain) {
+        _live.value = t
+        if (com.yatrain.app.services.live.LiveRun.isLive(t.source)) {
+            _liveDelay.value = com.yatrain.app.services.live.LiveRun.delay(t)
+            _liveSpeed.value = t.speedKmph.coerceAtLeast(0)
+            val cur = t.stations.firstOrNull { it.status == com.yatrain.app.services.live.StationStatus.CURRENT }?.code
+            val idx = cur?.let { c -> _schedule.value.indexOfFirst { it.code.equals(c, true) } } ?: -1
+            if (idx >= 0) _currentStopIndex.value = idx
+            com.yatrain.app.services.live.LiveStationAlerts.apply(getApplication(), t)
+        }
+    }
+
+    /** Re-read live data: every 60 s when the commuter's station is within 45 min, else every 5 min. */
+    private fun startRefresh(trainNumber: String) {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                val t = _live.value ?: continue
+                val age = System.currentTimeMillis() - t.fetchedAt
+                val mine = com.yatrain.app.services.live.BoardStationStore.station(trainNumber)
+                    ?.let { c -> t.stations.firstOrNull { it.code.equals(c, true) } }
+                val soon = mine?.let { com.yatrain.app.services.live.LiveRun.predictedArrival(it) }
+                    ?.let { it - System.currentTimeMillis() < 45 * 60_000L } ?: false
+                if (age >= (if (soon) 60_000L else 300_000L)) refreshLive()
+            }
+        }
+    }
+
+    /** Pull-to-refresh / timer: fetch the live route again. */
+    fun refreshLive() {
+        val no = _trainResult.value?.number ?: return
+        viewModelScope.launch { com.yatrain.app.services.live.RailRadarLive.fetch(no)?.let { setLive(it) } }
+    }
+
     // ── Location-based train loading ──────────────────────────────────────────
 
     /** Loads the curated popular-trains list into the live train table. */
@@ -434,6 +475,12 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
                             else computeCurrentStop(translated, _liveDelay.value)
                     }
                 }
+                // Live route (per-station live times, stops vs. run-through) — else the timetable.
+                val rr = com.yatrain.app.services.live.RailRadarLive.fetch(trainNumber)
+                if (rr != null) setLive(rr.copy(name = rr.name.ifBlank { rawTrainResult?.name.orEmpty() }))
+                else _live.value = com.yatrain.app.services.live.LiveRun.fromSchedule(
+                    trainNumber, rawTrainResult?.name.orEmpty(), rawSchedule, _currentStopIndex.value, _liveDelay.value, _liveSpeed.value)
+                startRefresh(trainNumber)
                 _isTrainSaved.value = repo.isTrainSaved(userId(), trainNumber)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -479,6 +526,7 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
         _isTrainSaved.value = false; _pnrContext.value = null; _pnrHintQuery.value = null
         _stationSuggestions.value = emptyList(); _trainSuggestions.value = emptyList()
         _liveDelay.value = 0; _liveSpeed.value = 0
+        _live.value = null; refreshJob?.cancel()
         rawTrainResult = null; rawSchedule = emptyList()
     }
 
@@ -528,6 +576,7 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
     /** Called when the user taps the already-lit bell → cancel the alarm. */
     fun cancelStationAlert(station: Station) {
         _alertedStations.value = _alertedStations.value - station.code
+        _trainResult.value?.number?.let { com.yatrain.app.services.live.LiveStationAlerts.cancel(getApplication(), it, station.code) }
         cancelAlarmAndNotification(station)
         repo.deleteAlertByStation(userId(), station.code)
         _snackbarMessage.value = "Alert cancelled for ${station.name}"
@@ -538,7 +587,12 @@ class TrackViewModel(app: Application) : AndroidViewModel(app) {
         hideAlertPicker()
         _alertedStations.value = _alertedStations.value + station.code
         val arrivalTime = station.arrival.ifBlank { station.departure }
-        scheduleAlarm(station, minutesBefore)
+        // Live prediction when we have it (re-timed on every refresh, spoken), else the timetable.
+        val liveT = _live.value
+        val liveSt = liveT?.takeIf { com.yatrain.app.services.live.LiveRun.isLive(it.source) }
+            ?.stations?.firstOrNull { it.code.equals(station.code, true) }
+        if (liveT != null && liveSt != null) com.yatrain.app.services.live.LiveStationAlerts.schedule(getApplication(), liveT, liveSt, minutesBefore)
+        else scheduleAlarm(station, minutesBefore)
         repo.saveAlert(userId(), SavedStationAlert(
             stationCode   = station.code,
             stationName   = station.name,

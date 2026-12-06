@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Alerts on time (falls back to inexact alarms when the user hasn't allowed exact ones) -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name=".YatrainApplication"
@@ -79,6 +81,29 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="com.yatrain.app.action.ML_DAILY_ALARM_FIRE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Live approach alerts (notification + voice) and background live refresh while alerts are pending -->
+        <receiver
+            android:name=".services.live.LiveAlertReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.yatrain.app.action.LIVE_ALERT_FIRE" />
+                <action android:name="com.yatrain.app.action.LIVE_REFRESH" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Favourite trains: recurring alerts (fire, chain next occurrence, reschedule after reboot/update) -->
+        <receiver
+            android:name=".services.favourites.TrainAlertReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.yatrain.app.action.TRAIN_ALERT_FIRE" />
             </intent-filter>
         </receiver>
 

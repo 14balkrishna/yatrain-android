@@ -107,6 +107,7 @@ class MumbaiLocalViewModel : ViewModel() {
     }
 
     fun onFromStationSelected(station: MlStation) {
+        fromIsAuto = false
         _fromStation.value = station
         _fromQuery.value   = station.name
         _fromSuggestions.value = emptyList()
@@ -164,7 +165,9 @@ class MumbaiLocalViewModel : ViewModel() {
 
     fun onLocationResult(lat: Double, lng: Double) {
         val nearest = nearestMlStation(lat, lng) ?: return
+        fromIsAuto = true
         _fromStation.value = nearest
+        _fromQuery.value = nearest.name          // FROM shows the detected station (as iOS)
         _fromSuggestions.value = emptyList()
         _awaitingLocation.value = false
         refreshBoard(isLive = true)
@@ -186,6 +189,7 @@ class MumbaiLocalViewModel : ViewModel() {
                 _routeOptions.value = rawRoutes.withTranslatedRouteNames()
                 _departures.value   = emptyList()
                 _boardLabel.value   = MlBoardLabel.Route(from.name, to.name)
+                loadBetween(from, to)
             } else {
                 _routeOptions.value = emptyList()
                 loadBoard(from)
@@ -203,6 +207,17 @@ class MumbaiLocalViewModel : ViewModel() {
             _boardError.value = null
         }
         boardStationCode = from.code
+        // A picked (future) time: the timetable for then — the live board only covers the next 2 h.
+        _pickedTime.value?.let { ms ->
+            boardJob = viewModelScope.launch {
+                val gen = generateDepartures(from.code, null, minsOf(ms), maxResults = 20)
+                rawDepartures = gen
+                _departures.value = gen.withTranslatedNames()
+                _boardLabel.value = MlBoardLabel.Stale(from.name)
+                _isLoadingLive.value = false
+            }
+            return
+        }
         boardJob = viewModelScope.launch {
             // Seed with offline timetable immediately — fast/slow trains are always correct here
             if (_departures.value.isEmpty()) {
@@ -229,6 +244,115 @@ class MumbaiLocalViewModel : ViewModel() {
                 _isLoadingLive.value = false
             }
         }
+    }
+
+    // ══ iOS parity: find trains between stations, time chip, sort, fast/slow, list view, refresh ══
+
+    /** From follows the commuter's location until they pick a station themselves. */
+    var fromIsAuto = false
+        private set
+
+    private val api = com.yatrain.app.services.TrainAPIService()
+    private val _betweenAll = MutableStateFlow<List<LocalTrainRow>>(emptyList())
+    private val _betweenRows = MutableStateFlow<List<LocalTrainRow>>(emptyList())
+    /** Route mode: every local between FROM and TO in the window (after sort + filter). */
+    val betweenRows: StateFlow<List<LocalTrainRow>> = _betweenRows.asStateFlow()
+    private val _betweenLoading = MutableStateFlow(false)
+    val betweenLoading: StateFlow<Boolean> = _betweenLoading.asStateFlow()
+    private val _sort = MutableStateFlow(BwSort.NEXT)
+    val sort: StateFlow<BwSort> = _sort.asStateFlow()
+    private val _speed = MutableStateFlow(BwSpeed.ALL)
+    val speed: StateFlow<BwSpeed> = _speed.asStateFlow()
+    /** Fast/slow kinds present in the current results (filter chips shown only for these). */
+    private val _speedsPresent = MutableStateFlow<Set<BwSpeed>>(emptySet())
+    val speedsPresent: StateFlow<Set<BwSpeed>> = _speedsPresent.asStateFlow()
+    /** Departure time chosen by the user (epoch ms); null = now. */
+    private val _pickedTime = MutableStateFlow<Long?>(null)
+    val pickedTime: StateFlow<Long?> = _pickedTime.asStateFlow()
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+    private var betweenJob: Job? = null
+
+    fun setSort(v: BwSort) { _sort.value = v; regroup() }
+    fun setSpeed(v: BwSpeed) { _speed.value = v; regroup(); refreshBoardForSpeed() }
+    private fun refreshBoardForSpeed() { /* station board filters in the UI */ }
+
+    /** A time well before now means the same time tomorrow (as iOS). */
+    fun setTime(ms: Long?) {
+        _pickedTime.value = ms?.let { if (it < System.currentTimeMillis() - 3_600_000) it + 86_400_000 else it }
+        val f = _fromStation.value; val t = _toStation.value
+        if (f != null && t != null) loadBetween(f, t) else refreshBoard()
+    }
+
+    /** Refresh button: every tap re-reads location (when automatic), the clock and the server. */
+    fun refreshNow(needLocation: () -> Unit) {
+        _refreshing.value = true
+        if (fromIsAuto || _fromStation.value == null) { needLocation(); _refreshing.value = false; return }
+        val f = _fromStation.value!!; val t = _toStation.value
+        if (t != null) loadBetween(f, t) else refreshBoard(isLive = true)
+        viewModelScope.launch { delay(1200); _refreshing.value = false }
+    }
+
+    private fun minsOf(ms: Long): Int {
+        val z = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.of("Asia/Kolkata"))
+        return z.hour * 60 + z.minute
+    }
+
+    fun loadBetween(from: MlStation, to: MlStation) {
+        betweenJob?.cancel()
+        betweenJob = viewModelScope.launch {
+            _betweenLoading.value = true
+            val fc = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code]?.firstOrNull() ?: from.code
+            val tc = com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code]?.firstOrNull() ?: to.code
+            val listD = async { api.getBetweenTrains(fc, tc).getOrNull().orEmpty() }
+            val liveD = async { runCatching { RailRadarBoard.fetch(from.code, from.line) }.getOrDefault(emptyList()) }
+            val trains = listD.await(); val board = liveD.await()
+            val liveBy = board.filter { it.trainNumber != null }.associateBy { it.trainNumber!! }
+            val base = _pickedTime.value ?: System.currentTimeMillis()
+            val start = minsOf(base)
+            val zBase = java.time.Instant.ofEpochMilli(base).atZone(java.time.ZoneId.of("Asia/Kolkata"))
+            val dayIdx = zBase.dayOfWeek.value - 1                                // Mon=0
+            val labels = listOf("M", "T", "W", "Th", "F", "Sa", "Su")
+            val rows = trains.mapNotNull { t ->
+                if (!(t.number.length == 5 && t.number.startsWith("9"))) return@mapNotNull null      // locals only
+                val dep = hhmm(t.departureTime) ?: return@mapNotNull null
+                val ahead = (dep - start + 1440) % 1440
+                if (ahead > 180) return@mapNotNull null
+                val runDays = if (t.runsOn.isEmpty()) emptyList() else labels.map { it in t.runsOn }
+                if (runDays.size == 7 && !runDays[dayIdx]) return@mapNotNull null
+                val arr = hhmm(t.arrivalTime)
+                val dur = arr?.let { ((it - dep + 1440) % 1440).takeIf { m -> m in 1..300 } }
+                val lv = liveBy[t.number]
+                val nameU = (t.name + " " + (lv?.trainName ?: "")).uppercase()
+                val fast = lv?.isFast ?: when { "FAST" in nameU -> true; "SLOW" in nameU -> false; else -> null }
+                val spd = when { "SEMI" in nameU -> BwSpeed.SEMI; fast == true -> BwSpeed.FAST; fast == false -> BwSpeed.SLOW; else -> BwSpeed.ALL }
+                LocalTrainRow(t.number, t.name, t.departureTime, t.arrivalTime, ahead, dep < start, dur,
+                    lv?.platformText ?: "", lv?.delayMinutes ?: 0, lv != null && _pickedTime.value == null && lv.delayMinutes != null,
+                    spd, "AC " in nameU || nameU.startsWith("AC"), runDays, fc, tc,
+                    t.destination.ifBlank { to.name })
+            }.distinctBy { it.number }
+            _betweenAll.value = rows
+            _speedsPresent.value = rows.map { it.speed }.toSet()
+            regroup()
+            _betweenLoading.value = false
+        }
+    }
+
+    private fun regroup() {
+        var rows = _betweenAll.value
+        if (_speed.value != BwSpeed.ALL) rows = rows.filter { it.speed == _speed.value }
+        fun arrival(r: LocalTrainRow) = r.minutes + (r.durationMin ?: 10_000)
+        _betweenRows.value = when (_sort.value) {
+            BwSort.NEXT -> rows.sortedBy { it.minutes }
+            BwSort.ARRIVAL -> rows.sortedWith(compareBy({ arrival(it) }, { it.minutes }))
+            BwSort.FASTEST -> rows.sortedWith(compareBy({ it.durationMin ?: 10_000 }, { it.minutes }))
+        }
+    }
+
+    private fun hhmm(s: String): Int? {
+        val p = s.replace(".", ":").split(":"); if (p.size < 2) return null
+        val h = p[0].trim().toIntOrNull() ?: return null; val m = p[1].take(2).toIntOrNull() ?: return null
+        return (h % 24) * 60 + m
     }
 
     fun refreshIfNeeded() {
@@ -292,3 +416,30 @@ private suspend fun List<MlRouteOption>.withTranslatedRouteNames(): List<MlRoute
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { this }
 }
+
+
+// ── iOS parity types ──────────────────────────────────────────────────────────
+enum class BwSort(val key: String) { NEXT("bw.sort_next"), ARRIVAL("bw.sort_arrival"), FASTEST("bw.sort_fastest") }
+enum class BwSpeed(val key: String) { ALL("bw.all"), FAST("bw.fast"), SLOW("bw.slow"), SEMI("bw.semi") }
+
+/** One local train between FROM and TO (route mode list), as on iOS. */
+data class LocalTrainRow(
+    val number: String,
+    val name: String,
+    val departure: String,
+    val arrival: String,
+    /** Minutes from the chosen time. */
+    val minutes: Int,
+    val tomorrow: Boolean,
+    val durationMin: Int?,
+    val platform: String,
+    val delay: Int,
+    /** Tracked on RailRadar's live board right now. */
+    val live: Boolean,
+    val speed: BwSpeed,
+    val isAc: Boolean,
+    val runningDays: List<Boolean>,
+    val fromCode: String,
+    val toCode: String,
+    val terminus: String,
+)

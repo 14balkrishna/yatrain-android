@@ -48,7 +48,8 @@ enum class YatrainTab(
     val iconResId: Int? = null,
     val iconFilledResId: Int? = null
 ) {
-    STATION(Icons.Outlined.DirectionsRailway, Icons.Filled.DirectionsRailway),
+    STATION(Icons.Outlined.DirectionsRailway, Icons.Filled.DirectionsRailway,
+            R.drawable.ic_station_tab,        R.drawable.ic_station_tab),   // same icon as iOS
     LOCAL(  Icons.Outlined.Tram,              Icons.Filled.Tram,
             R.drawable.ic_local_tab,          R.drawable.ic_local_tab_filled),
     TRACK(  Icons.Outlined.Map,               Icons.Filled.Map),

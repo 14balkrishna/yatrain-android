@@ -105,7 +105,8 @@ object MlKitTranslator {
 }
 
 // ── Typed batch helpers ───────────────────────────────────────────────────────
-// All return the original list unchanged when language is English (zero overhead).
+// Names use the verified tables shared with iOS (StationNameL10n / TrainNameL10n), never
+// machine translation: a translated proper noun is a guess. English returns the list unchanged.
 // Parallel async so a list of 50 items translates in ~200 ms rather than ~1 s.
 
 @JvmName("translateStationList")
@@ -113,7 +114,7 @@ suspend fun List<Station>.withTranslatedNames(): List<Station> {
     if (MlKitTranslator.isEnglish) return this
     return try {
         coroutineScope {
-            map { s -> async { s.copy(name = MlKitTranslator.translate(s.name.orEmpty())) } }.awaitAll()
+            map { s -> async { s.copy(name = StationNameL10n.name(s.name.orEmpty(), MlKitTranslator.currentLang, s.code)) } }.awaitAll()
         }
     } catch (e: CancellationException) {
         throw e
@@ -130,9 +131,9 @@ suspend fun List<LiveTrainEntry>.withTranslatedNames(): List<LiveTrainEntry> {
             map { e ->
                 async {
                     e.copy(
-                        name     = MlKitTranslator.translate(e.name),
-                        fromName = MlKitTranslator.translate(e.fromName),
-                        toName   = MlKitTranslator.translate(e.toName)
+                        name     = TrainNameL10n.name(e.name, MlKitTranslator.currentLang),
+                        fromName = StationNameL10n.name(e.fromName, MlKitTranslator.currentLang, e.fromCode),
+                        toName   = StationNameL10n.name(e.toName, MlKitTranslator.currentLang, e.toCode)
                     )
                 }
             }.awaitAll()
@@ -152,9 +153,9 @@ suspend fun List<Train>.withTranslatedNames(): List<Train> {
             map { t ->
                 async {
                     t.copy(
-                        name        = MlKitTranslator.translate(t.name.orEmpty()),
-                        source      = MlKitTranslator.translate(t.source.orEmpty()),
-                        destination = MlKitTranslator.translate(t.destination.orEmpty())
+                        name        = TrainNameL10n.name(t.name.orEmpty(), MlKitTranslator.currentLang),
+                        source      = StationNameL10n.name(t.source.orEmpty(), MlKitTranslator.currentLang),
+                        destination = StationNameL10n.name(t.destination.orEmpty(), MlKitTranslator.currentLang)
                     )
                 }
             }.awaitAll()
@@ -203,11 +204,11 @@ suspend fun PNRStatus.withTranslatedNames(): PNRStatus {
     if (MlKitTranslator.isEnglish) return this
     return try {
         copy(
-            trainName       = MlKitTranslator.translate(trainName.orEmpty()),
-            from            = MlKitTranslator.translate(from.orEmpty()),
-            to              = MlKitTranslator.translate(to.orEmpty()),
-            boardingPoint   = MlKitTranslator.translate(boardingPoint.orEmpty()),
-            reservationUpto = MlKitTranslator.translate(reservationUpto.orEmpty())
+            trainName       = TrainNameL10n.name(trainName.orEmpty(), MlKitTranslator.currentLang),
+            from            = StationNameL10n.name(from.orEmpty(), MlKitTranslator.currentLang),
+            to              = StationNameL10n.name(to.orEmpty(), MlKitTranslator.currentLang),
+            boardingPoint   = StationNameL10n.name(boardingPoint.orEmpty(), MlKitTranslator.currentLang),
+            reservationUpto = StationNameL10n.name(reservationUpto.orEmpty(), MlKitTranslator.currentLang)
         )
     } catch (e: CancellationException) {
         throw e
@@ -224,9 +225,9 @@ suspend fun List<BetweenTrain>.withTranslatedNames(): List<BetweenTrain> {
             map { t ->
                 async {
                     t.copy(
-                        name        = MlKitTranslator.translate(t.name),
-                        source      = MlKitTranslator.translate(t.source),
-                        destination = MlKitTranslator.translate(t.destination)
+                        name        = TrainNameL10n.name(t.name, MlKitTranslator.currentLang),
+                        source      = StationNameL10n.name(t.source, MlKitTranslator.currentLang),
+                        destination = StationNameL10n.name(t.destination, MlKitTranslator.currentLang)
                     )
                 }
             }.awaitAll()
@@ -246,9 +247,9 @@ suspend fun List<PopularTrain>.withTranslatedNames(): List<PopularTrain> {
             map { t ->
                 async {
                     t.copy(
-                        name = MlKitTranslator.translate(t.name),
-                        from = MlKitTranslator.translate(t.from),
-                        to   = MlKitTranslator.translate(t.to)
+                        name = TrainNameL10n.name(t.name, MlKitTranslator.currentLang),
+                        from = StationNameL10n.name(t.from, MlKitTranslator.currentLang),
+                        to   = StationNameL10n.name(t.to, MlKitTranslator.currentLang)
                     )
                 }
             }.awaitAll()

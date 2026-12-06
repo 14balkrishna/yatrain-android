@@ -58,6 +58,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yatrain.app.i18n.LocalStrings
+import com.yatrain.app.i18n.AndroidExtraStrings
+import com.yatrain.app.i18n.StationNameL10n
+import com.yatrain.app.i18n.IosStrings
 import com.yatrain.app.i18n.localTrainName
 import com.yatrain.app.models.PNRStatus
 import com.yatrain.app.models.Station
@@ -120,6 +123,19 @@ fun TrackScreen(
     val pnrContext      by viewModel.pnrContext.collectAsStateWithLifecycle()
     val liveDelay       by viewModel.liveDelay.collectAsStateWithLifecycle()
     val liveSpeed       by viewModel.liveSpeed.collectAsStateWithLifecycle()
+    val live            by viewModel.live.collectAsStateWithLifecycle()
+    val langCode        = LocalStrings.current.langCode
+    // Route explorer state (all stations, collapsible segments) — same as iOS.
+    val favouriteCodes  = remember(live?.number) {
+        com.yatrain.app.services.favourites.TrainFavouritesStore.favourite(live?.number ?: "")
+            ?.let { setOf(it.fromCode.uppercase(), it.toCode.uppercase()) } ?: emptySet()
+    }
+    val routeState = live?.let { rememberRouteExplorerState(it, alerted.map { c -> c.uppercase() }.toSet() + favouriteCodes) }
+    /** Route rows speak LiveStation; the alert picker speaks the schedule's Station. */
+    fun toScheduleStation(ls: com.yatrain.app.services.live.LiveStation): Station =
+        schedule.firstOrNull { it.code.equals(ls.code, true) }
+            ?: Station(code = ls.code, name = ls.name, arrival = ls.scheduledArrival.takeIf { it != "—" } ?: "",
+                departure = ls.scheduledDeparture.takeIf { it != "—" } ?: "", platform = ls.platform)
 
     val keyboardController  = LocalSoftwareKeyboardController.current
     val focusManager        = LocalFocusManager.current
@@ -319,6 +335,7 @@ fun TrackScreen(
                 // AI Journey Companion card
                 item {
                     AiJourneyCompanionCard(
+                        live             = live,
                         schedule         = schedule,
                         currentStopIndex = currentStop,
                         delayMin         = liveDelay,
@@ -337,6 +354,7 @@ fun TrackScreen(
                         currentStopIndex  = currentStop,
                         delayMin          = liveDelay,
                         speedKmh          = liveSpeed,
+                        progressPercent   = live?.takeIf { com.yatrain.app.services.live.LiveRun.isLive(it.source) }?.progressPercent,
                         alertedStations   = alerted,
                         onAlertToggle     = { station ->
                             if (alerted.contains(station.code)) viewModel.cancelStationAlert(station)
@@ -351,16 +369,32 @@ fun TrackScreen(
                     )
                 }
 
+                // Live running status, platform countdown, 15–60 min spoken alerts (iOS Phase 3)
+                live?.let { lt ->
+                    item(key = "live-card") {
+                        LiveRunningCard(lt, langCode, Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                    }
+                }
+
                 // The Stream — route list
                 item { Spacer(Modifier.height(16.dp)) }
                 item {
                     RouteStreamHeader(
-                        stopCount = schedule.size,
+                        stopCount = live?.stations?.count { it.isStop != false } ?: schedule.size,
                         trainName = (trainResult?.name ?: "").localTrainName()
                     )
                 }
 
-                itemsIndexed(schedule) { index, station ->
+                // Every station, collapsible segments, pass-through rows (iOS route explorer).
+                if (live != null && routeState != null) routeExplorerItems(live!!, routeState, langCode,
+                    hasAlert = { code -> code in alerted },
+                    onAlertTap = { ls ->
+                        val st = toScheduleStation(ls)
+                        if (st.code in alerted) viewModel.cancelStationAlert(st)
+                        else if (!isPro && alerted.size >= 2) showPaywall = true
+                        else viewModel.showAlertPicker(st)
+                    })
+                else itemsIndexed(schedule) { index, station ->
                     StationRow(
                         station      = station,
                         index        = index,
@@ -567,6 +601,12 @@ fun TrackScreen(
             modifier  = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
         )
 
+        // ↓10 stations jump (route explorer)
+        if (hasResult && routeState != null) {
+            RouteJumpButton(listState, routeState, langCode,
+                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 140.dp))
+        }
+
         // Go-to-top button — appears after scrolling down
         AnimatedVisibility(
             visible  = showGoTop,
@@ -617,13 +657,13 @@ fun TrackScreen(
 
 // ── AI Journey Companion card ─────────────────────────────────────────────────
 
-private fun timeGreeting(): Pair<String, String> {
+private fun timeGreeting(lang: String): Pair<String, String> {
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     return when (hour) {
-        in  5..11 -> "Good morning!" to "🌅"
-        in 12..16 -> "Good afternoon!" to "☀️"
-        in 17..20 -> "Good evening!" to "🌆"
-        else      -> "Good night!" to "🌙"
+        in  5..11 -> IosStrings.t("cmp.morning", lang) + "!" to "🌅"
+        in 12..16 -> IosStrings.t("cmp.afternoon", lang) + "!" to "☀️"
+        in 17..20 -> IosStrings.t("cmp.evening", lang) + "!" to "🌆"
+        else      -> IosStrings.t("cmp.night", lang) + "!" to "🌙"
     }
 }
 
@@ -648,19 +688,28 @@ private fun AiJourneyCompanionCard(
     schedule:         List<Station>,
     currentStopIndex: Int,
     delayMin:         Int = 0,
-    modifier:         Modifier = Modifier
+    modifier:         Modifier = Modifier,
+    live:             com.yatrain.app.services.live.LiveTrain? = null,
 ) {
-    val nextStation = schedule.getOrNull(currentStopIndex + 1)
-        ?: schedule.getOrNull(currentStopIndex)
-    val (greeting, greetingIcon) = remember { timeGreeting() }
+    val lang = LocalStrings.current.langCode
+    // One source with the live card: the next real halt and its live delay (iOS parity).
+    val liveNext = live?.let { com.yatrain.app.services.live.LiveRun.nextHalt(it) }
+    val delay = live?.let { com.yatrain.app.services.live.LiveRun.delay(it) } ?: delayMin
+    val nextStation = if (liveNext != null) Station(code = liveNext.code, name = liveNext.name,
+            arrival = liveNext.scheduledArrival.takeIf { it != "—" } ?: "", departure = liveNext.scheduledDeparture.takeIf { it != "—" } ?: "",
+            platform = liveNext.platform)
+        else schedule.getOrNull(currentStopIndex + 1) ?: schedule.getOrNull(currentStopIndex)
+    val (greeting, greetingIcon) = remember(lang) { timeGreeting(lang) }
+    val delayMin = delay
 
     val scheduledArrival = remember(nextStation) {
         nextStation?.arrival?.let { formatArrivalTime(it) }
             ?: nextStation?.departure?.let { formatArrivalTime(it) }
             ?: "–"
     }
-    // Real ETA = scheduled arrival + current delay
-    val eta = remember(scheduledArrival, delayMin) { addDelay(scheduledArrival, delayMin) }
+    // Real ETA: the live expected time when we have it, else scheduled arrival + current delay
+    val eta = liveNext?.expectedArrival?.takeIf { it != "—" && com.yatrain.app.services.live.LiveRun.date(it) != null }
+        ?: remember(scheduledArrival, delayMin) { addDelay(scheduledArrival, delayMin) }
 
     val platformDisplay = remember(nextStation) {
         val p = nextStation?.platform?.trim() ?: ""
@@ -699,7 +748,7 @@ private fun AiJourneyCompanionCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            "AI JOURNEY COMPANION",
+                            IosStrings.t("cmp.title", lang),
                             fontSize      = 9.sp,
                             fontWeight    = FontWeight.Bold,
                             letterSpacing = 1.sp,
@@ -724,29 +773,29 @@ private fun AiJourneyCompanionCard(
                 // Tile 1 — Next Stop with real ETA
                 AiInfoTile(
                     icon     = Icons.Outlined.Train,
-                    label    = "NEXT STOP",
-                    value    = nextStation?.name ?: "–",
+                    label    = IosStrings.t("live.next", lang).uppercase(),
+                    value    = nextStation?.let { StationNameL10n.name(StationNameL10n.display(it.name), lang, it.code) } ?: "–",
                     sub      = when {
                         eta == "–"   -> null
-                        delayMin > 0 -> "ETA $eta (+${delayMin}m)"
-                        else         -> "Arrives $eta"
+                        delayMin > 0 -> "$eta · +" + IosStrings.f("ml.r.min", lang, delayMin)
+                        else         -> eta
                     },
                     modifier = Modifier.weight(1f)
                 )
                 // Tile 2 — Temperature placeholder (weather API can wire here later)
                 AiInfoTile(
                     icon     = Icons.Outlined.WbSunny,
-                    label    = "TEMP",
+                    label    = AndroidExtraStrings.t("temp", lang),
                     value    = "–°C",
-                    sub      = nextStation?.name?.take(10),
+                    sub      = nextStation?.let { StationNameL10n.name(StationNameL10n.display(it.name), lang, it.code) }?.take(10),
                     modifier = Modifier.weight(1f)
                 )
                 // Tile 3 — Platform number
                 AiInfoTile(
                     icon     = Icons.Outlined.GridOn,
-                    label    = "PLATFORM",
-                    value    = if (platformDisplay == "–") "–" else "Plt $platformDisplay",
-                    sub      = if (platformDisplay == "–") "Not available" else null,
+                    label    = IosStrings.f("live.platform", lang, "").trim().uppercase(),
+                    value    = if (platformDisplay == "–") "–" else IosStrings.f("bw.pf", lang, platformDisplay),
+                    sub      = if (platformDisplay == "–") AndroidExtraStrings.t("not_available", lang) else null,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -834,6 +883,7 @@ private fun LiveStatusCard(
     isPro:            Boolean = true,
     currentStopIndex: Int = 0,
     delayMin:         Int = 0,
+    progressPercent:  Int? = null,
     speedKmh:         Int = 0,
     alertedStations:  Set<String> = emptySet(),
     onAlertToggle:    (Station) -> Unit = {},
@@ -1001,7 +1051,7 @@ private fun LiveStatusCard(
             val delayLabel = when {
                 delayMin > 0 -> "+${delayMin}m"
                 delayMin < 0 -> "${delayMin}m"
-                else         -> "On time"
+                else         -> AndroidExtraStrings.t("on_time", LocalStrings.current.langCode)
             }
             val delayColor = if (delayMin > 0) AppOrange else AppGreen
             Row(
@@ -1009,7 +1059,7 @@ private fun LiveStatusCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatPill(sLsc.speedLabel,       if (speedKmh > 0) "$speedKmh km/h" else "– km/h", Modifier.weight(1f))
-                StatPill(sLsc.progressLabel,    "Live", Modifier.weight(1f))
+                StatPill(sLsc.progressLabel,    progressPercent?.let { "$it%" } ?: "–", Modifier.weight(1f))
                 StatPill(sLsc.statusLabelShort, delayLabel, Modifier.weight(1f), valueColor = delayColor)
             }
 
