@@ -15,7 +15,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -150,7 +149,6 @@ fun TrackScreen(
 
     val listState = rememberLazyListState()
     val showStatusScrim by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-    val showGoTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     val statusBarScrimColor by animateColorAsState(
         targetValue    = if (showStatusScrim) AppBackground else Color.Transparent,
         animationSpec  = tween(150),
@@ -607,31 +605,6 @@ fun TrackScreen(
                 Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 140.dp))
         }
 
-        // Go-to-top button — appears after scrolling down
-        AnimatedVisibility(
-            visible  = showGoTop,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 80.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .shadow(8.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication        = null
-                    ) { scope.launch { listState.animateScrollToItem(0) } },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector        = Icons.Outlined.KeyboardArrowUp,
-                    contentDescription = "Go to top",
-                    tint               = AppNavy,
-                    modifier           = Modifier.size(24.dp)
-                )
-            }
-        }
     }
 
     // Alert picker bottom sheet
