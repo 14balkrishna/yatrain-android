@@ -125,6 +125,30 @@ val mumbaiLocalStations: List<MlStation> = listOf(
     MlStation("TKLR",  "Thakurli",        MlLine.CENTRAL, 19.1947, 73.0848),
     MlStation("KYN",   "Kalyan",          MlLine.CENTRAL, 19.2403, 73.1305),
 
+    // ── Central Line – Karjat Branch (beyond Kalyan) ─────────────────────────
+    MlStation("VLDI",  "Vithalwadi",      MlLine.CENTRAL, 19.2284, 73.1491),
+    MlStation("ULNR",  "Ulhasnagar",      MlLine.CENTRAL, 19.2182, 73.1629),
+    MlStation("ABH",   "Ambernath",       MlLine.CENTRAL, 19.2104, 73.1836),
+    MlStation("BUD",   "Badlapur",        MlLine.CENTRAL, 19.1668, 73.2387),
+    MlStation("VGI",   "Vangani",         MlLine.CENTRAL, 19.0943, 73.3007),
+    MlStation("SHLU",  "Shelu",           MlLine.CENTRAL, 19.0638, 73.3178),
+    MlStation("NRL",   "Neral",           MlLine.CENTRAL, 19.0270, 73.3185),
+    MlStation("BVS",   "Bhivpuri Road",   MlLine.CENTRAL, 18.9700, 73.3314),
+    MlStation("KJT",   "Karjat",          MlLine.CENTRAL, 18.9115, 73.3206),
+
+    // ── Central Line – Kasara Branch (beyond Kalyan) ─────────────────────────
+    MlStation("SHAD",  "Shahad",          MlLine.CENTRAL, 19.2443, 73.1583),
+    MlStation("ABY",   "Ambivli",         MlLine.CENTRAL, 19.2675, 73.1722),
+    MlStation("TLA",   "Titwala",         MlLine.CENTRAL, 19.2964, 73.2033),
+    MlStation("KDV",   "Khadavli",        MlLine.CENTRAL, 19.3565, 73.2189),
+    MlStation("VSD",   "Vasind",          MlLine.CENTRAL, 19.4065, 73.2675),
+    MlStation("ASO",   "Asangaon",        MlLine.CENTRAL, 19.4392, 73.3078),
+    MlStation("ATG",   "Atgaon",          MlLine.CENTRAL, 19.5045, 73.3282),
+    MlStation("THS",   "Thansit",         MlLine.CENTRAL, 19.5501, 73.3518),
+    MlStation("KE",    "Khardi",          MlLine.CENTRAL, 19.5802, 73.3941),
+    MlStation("OMB",   "Umbermali",       MlLine.CENTRAL, 19.6284, 73.4230),
+    MlStation("KSRA",  "Kasara",          MlLine.CENTRAL, 19.6483, 73.4731),
+
     // ── Harbour Line ─────────────────────────────────────────────────────────
     MlStation("CSMTH", "CSMT",            MlLine.HARBOUR, 18.9400, 72.8355),
     MlStation("MBJH",  "Masjid",          MlLine.HARBOUR, 18.9476, 72.8373),
@@ -157,6 +181,13 @@ val mumbaiLocalStations: List<MlStation> = listOf(
     MlStation("MSRV",  "Mansarovar",      MlLine.HARBOUR, 18.9558, 73.0966),
     MlStation("KDSH",  "Khandeshwar",     MlLine.HARBOUR, 18.9680, 73.1073),
     MlStation("PNVL",  "Panvel",          MlLine.HARBOUR, 18.9896, 73.1153),
+
+    // ── Harbour Line – Chembur Branch (CSMT→Panvel via Chembur) ──────────────
+    MlStation("CMBR",  "Chembur",         MlLine.HARBOUR, 19.0599, 72.8994),
+    MlStation("GV",    "Govandi",         MlLine.HARBOUR, 19.0434, 72.9196),
+    MlStation("MNKD",  "Mankhurd",        MlLine.HARBOUR, 19.0269, 72.9316),
+    MlStation("NERL",  "Nerul",           MlLine.HARBOUR, 19.0366, 73.0138),
+    MlStation("SWDV",  "Seawoods Darave", MlLine.HARBOUR, 19.0030, 73.0196),
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -207,6 +238,42 @@ private val centralEast = listOf(
 )
 private val centralWest = centralEast.map { stop ->
     MlServiceStop(stop.code, centralEast.last().minsFromOrigin - stop.minsFromOrigin)
+}.reversed()
+
+// Central – Kasara branch (CSMT → Kasara, via Kalyan)
+private val kasaraEast = centralEast + listOf(
+    MlServiceStop("SHAD", 77), MlServiceStop("ABY",  82), MlServiceStop("TLA",  88),
+    MlServiceStop("KDV",  95), MlServiceStop("VSD", 102), MlServiceStop("ASO", 108),
+    MlServiceStop("ATG", 118), MlServiceStop("THS", 125), MlServiceStop("KE",  133),
+    MlServiceStop("OMB", 141), MlServiceStop("KSRA",148)
+)
+private val kasaraWest = kasaraEast.map { stop ->
+    MlServiceStop(stop.code, kasaraEast.last().minsFromOrigin - stop.minsFromOrigin)
+}.reversed()
+
+// Central – Karjat branch (CSMT → Karjat, via Kalyan)
+private val karjatEast = centralEast + listOf(
+    MlServiceStop("VLDI", 77), MlServiceStop("ULNR", 80), MlServiceStop("ABH",  84),
+    MlServiceStop("BUD",  92), MlServiceStop("VGI", 102), MlServiceStop("SHLU",108),
+    MlServiceStop("NRL", 112), MlServiceStop("BVS", 119), MlServiceStop("KJT", 127)
+)
+private val karjatWest = karjatEast.map { stop ->
+    MlServiceStop(stop.code, karjatEast.last().minsFromOrigin - stop.minsFromOrigin)
+}.reversed()
+
+// Harbour – via Chembur branch (CSMT → Panvel via Chembur/Govandi/Mankhurd)
+private val harbourViaChumbrSouth = listOf(
+    MlServiceStop("CSMTH", 0),  MlServiceStop("MBJH",  2),  MlServiceStop("DKRD",  5),
+    MlServiceStop("REAY",  7),  MlServiceStop("CTGN",  9),  MlServiceStop("SWR",  11),
+    MlServiceStop("WDR",  16),  MlServiceStop("GTBN", 19),  MlServiceStop("CHBT", 22),
+    MlServiceStop("TLNR", 24),  MlServiceStop("CMBR", 27),  MlServiceStop("GV",   30),
+    MlServiceStop("MNKD", 33),  MlServiceStop("VSHI", 44),  MlServiceStop("SNPD", 47),
+    MlServiceStop("JNR",  50),  MlServiceStop("NERL", 53),  MlServiceStop("SWDV", 56),
+    MlServiceStop("BLPR", 60),  MlServiceStop("KHCL", 64),  MlServiceStop("TLPC", 68),
+    MlServiceStop("MSRV", 72),  MlServiceStop("KDSH", 75),  MlServiceStop("PNVL", 78)
+)
+private val harbourViaChumbrNorth = harbourViaChumbrSouth.map { stop ->
+    MlServiceStop(stop.code, harbourViaChumbrSouth.last().minsFromOrigin - stop.minsFromOrigin)
 }.reversed()
 
 private val harbourSouth = listOf(
@@ -268,6 +335,14 @@ private val allServiceTemplates = listOf(
     MlServiceTemplate(MlLine.CENTRAL, centralShortEast, firstDep = 4*60+10, lastDep = 23*60+50, freqMins = 10, platform = 1),
     // Central — Thane → CSMT (westbound short)
     MlServiceTemplate(MlLine.CENTRAL, centralShortWest, firstDep = 4*60+5, lastDep = 23*60+45, freqMins = 10, platform = 2),
+    // Central — CSMT → Kasara (via Kalyan, Kasara branch)
+    MlServiceTemplate(MlLine.CENTRAL, kasaraEast, firstDep = 4*60+15, lastDep = 22*60+30, freqMins = 30, platform = 1),
+    // Central — Kasara → CSMT
+    MlServiceTemplate(MlLine.CENTRAL, kasaraWest, firstDep = 4*60, lastDep = 22*60, freqMins = 30, platform = 2),
+    // Central — CSMT → Karjat (via Kalyan, Karjat branch)
+    MlServiceTemplate(MlLine.CENTRAL, karjatEast, firstDep = 4*60+20, lastDep = 22*60+20, freqMins = 30, platform = 1),
+    // Central — Karjat → CSMT
+    MlServiceTemplate(MlLine.CENTRAL, karjatWest, firstDep = 4*60+5, lastDep = 22*60+5, freqMins = 30, platform = 2),
 
     // Harbour — CSMT → Panvel (southbound full)
     MlServiceTemplate(MlLine.HARBOUR, harbourSouth, firstDep = 4*60+30, lastDep = 23*60+30, freqMins = 15, platform = 7),
@@ -277,6 +352,10 @@ private val allServiceTemplates = listOf(
     MlServiceTemplate(MlLine.HARBOUR, harbourShortSouth, firstDep = 4*60+37, lastDep = 23*60+37, freqMins = 12, platform = 7),
     // Harbour — Wadala Road → CSMT (short)
     MlServiceTemplate(MlLine.HARBOUR, harbourShortNorth, firstDep = 4*60+7, lastDep = 23*60+7, freqMins = 12, platform = 8),
+    // Harbour — CSMT → Panvel via Chembur/Govandi/Mankhurd
+    MlServiceTemplate(MlLine.HARBOUR, harbourViaChumbrSouth, firstDep = 4*60+35, lastDep = 23*60+35, freqMins = 20, platform = 7),
+    // Harbour — Panvel → CSMT via Mankhurd/Govandi/Chembur
+    MlServiceTemplate(MlLine.HARBOUR, harbourViaChumbrNorth, firstDep = 4*60+5, lastDep = 23*60+5, freqMins = 20, platform = 8),
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
