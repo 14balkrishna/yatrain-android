@@ -131,8 +131,10 @@ fun MainScreen() {
                         localMapLink = mapOf("from" to from, "to" to to) + (if (plan) mapOf("plan" to "1") else emptyMap())
                         selectedTab = YatrainTab.LOCAL
                     },
-                    onTrackTrainOnMap = { at, to, dep, num ->
-                        localMapLink = mapOf("track_at" to at, "track_to" to to, "track_dep" to dep) + (num?.let { mapOf("track" to it) } ?: emptyMap())
+                    onTrackTrainOnMap = { at, to, dep, num, userDest ->
+                        localMapLink = mapOf("track_at" to at, "track_to" to to, "track_dep" to dep, "from" to at) +
+                                       (num?.let { mapOf("track" to it) } ?: emptyMap()) +
+                                       (userDest?.let { mapOf("to" to it) } ?: emptyMap())
                         selectedTab = YatrainTab.LOCAL
                     }
                 )

@@ -101,7 +101,7 @@ fun SearchScreen(
     onViewAll: () -> Unit = {},
     onNavigateToLocal: () -> Unit = {},
     onSeeRouteOnMap: (from: String, to: String, plan: Boolean) -> Unit = { _, _, _ -> },
-    onTrackTrainOnMap: (at: String, to: String, dep: String, trainNumber: String?) -> Unit = { _, _, _, _ -> }
+    onTrackTrainOnMap: (at: String, to: String, dep: String, trainNumber: String?, userDest: String?) -> Unit = { _, _, _, _, _ -> }
 ) {
     val query              by viewModel.query.collectAsStateWithLifecycle()
     val results            by viewModel.results.collectAsStateWithLifecycle()
@@ -581,6 +581,17 @@ fun SearchScreen(
                             vm                = mlViewModel,
                             onSelectDeparture = { mlViewModel.selectDeparture(it) },
                             onSelectRoute     = { mlViewModel.selectRoute(it) },
+                            onTrackLive       = { row ->
+                                val at   = mlFromStation
+                                val dest = mlToStation?.let { "${it.code}|${it.name}" }
+                                if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${row.toCode}|${row.terminus}", row.departure, row.number, dest)
+                                else onNavigateToLocal()
+                            },
+                            onTrackLiveDep    = { dep ->
+                                val at = mlFromStation
+                                if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${dep.destinationCode}|${dep.destination}", dep.departureStr, dep.trainNumber, null)
+                                else onNavigateToLocal()
+                            },
                             onLiveTrainsTap   = {
 
                                 keyboardController?.hide(); focusManager.clearFocus()
@@ -671,19 +682,19 @@ fun SearchScreen(
     }
 
     mlSelectedDeparture?.let { selDep ->
-        MumbaiLocalDetailSheet(
-            dep          = selDep,
-            fromStation  = mlFromStation,
-            onDismiss    = { mlViewModel.clearSelectedDeparture() },
-            onTrackTrain = {
-                val d = selDep      // captured: onDismiss() clears the selection before this runs
-                val at = mlFromStation
-                // The timetable has no train numbers: the map matches station + destination + time on RailRadar.
-                // Real RailRadar rows carry the train number, so the map can focus that exact train.
-                if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${d.destinationCode}|${d.destination}", d.departureStr, d.trainNumber)
-                else onNavigateToLocal()
-            }
-        )
+        val syntheticRoute = mlFromStation?.let { selDep.toRouteOption(it) }
+        if (syntheticRoute != null) {
+            MlRouteDetailSheet(
+                route      = syntheticRoute,
+                nowMins    = currentDayMinutes(),
+                onDismiss  = { mlViewModel.clearSelectedDeparture() },
+                onSeeOnMap = {
+                    val at = mlFromStation
+                    if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${selDep.destinationCode}|${selDep.destination}", selDep.departureStr, selDep.trainNumber, null)
+                    else onNavigateToLocal()
+                }
+            )
+        }
     }
 
     mlSelectedRoute?.let { selRoute ->
@@ -715,7 +726,6 @@ fun SearchPill(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val navGradient = Brush.linearGradient(colors = listOf(Color(0xFF173573), Color(0xFF13264D)))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -746,17 +756,8 @@ fun SearchPill(
             IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.Clear, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
             }
-        }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .padding(end = 5.dp, top = 5.dp, bottom = 5.dp)
-                .clip(RoundedCornerShape(50.dp))
-                .background(navGradient)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSearch)
-                .padding(horizontal = 20.dp, vertical = 13.dp)
-        ) {
-            Text(LocalStrings.current.findTrain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        } else {
+            Spacer(Modifier.width(12.dp))
         }
     }
 }
@@ -874,7 +875,7 @@ fun TabbedSearchCard(
                     )
                 }
             } else if (homeTab == HomeTab.TRAIN) {
-                // ── TRAIN tab: From / swap / To / Find ───────────────────────
+                // ── TRAIN tab: From / swap / To ──────────────────────────────
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StationInputField(
                         query     = fromQuery,
@@ -905,23 +906,6 @@ fun TabbedSearchCard(
                         onImeAction = onFindTrain,
                         modifier    = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(2.dp))
-                    val canFind = (fromStation != null || fromQuery.length >= 2) &&
-                                  (toStation   != null || toQuery.length   >= 2)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(52.dp)
-                            .width(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (canFind) navGradient else Brush.linearGradient(listOf(AppNavy.copy(0.4f), AppNavy.copy(0.4f))))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null, enabled = canFind, onClick = onFindTrain
-                            )
-                    ) {
-                        Text(s.findButton, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
                 }
             } else {
                 // ── TICKETS+ tab: single query field ─────────────────────────
@@ -949,10 +933,13 @@ fun TabbedSearchCard(
                             }
                         }
                     )
-                    if (ticketsQuery.isNotEmpty()) {
-                        IconButton(onClick = { onTicketsQueryChange("") }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.Clear, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
-                        }
+                    IconButton(
+                        onClick  = { onTicketsQueryChange("") },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Filled.Clear, null,
+                            tint     = if (ticketsQuery.isNotEmpty()) Color(0xFFB0B7C3) else Color(0xFFD8DCE5),
+                            modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1006,20 +993,18 @@ private fun StationInputField(
                     }
                 }
             )
-            if (query.isNotEmpty()) {
-                Icon(
-                    Icons.Filled.Clear,
-                    contentDescription = "Clear",
-                    tint     = Color(0xFFB0B7C3),
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onChange("") }
-                )
-                Spacer(Modifier.width(2.dp))
-            }
+            Icon(
+                Icons.Filled.Clear,
+                contentDescription = "Clear",
+                tint     = if (query.isNotEmpty()) Color(0xFFB0B7C3) else Color(0xFFD8DCE5),
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onChange("") }
+            )
+            Spacer(Modifier.width(2.dp))
         }
     }
 }
@@ -1422,6 +1407,8 @@ private fun MumbaiLocalDepartureSection(
     selectedDeparture: MlDeparture? = null,
     onSelectDeparture: (MlDeparture) -> Unit = {},
     onSelectRoute: (MlRouteOption) -> Unit = {},
+    onTrackLive: ((LocalTrainRow) -> Unit)? = null,
+    onTrackLiveDep: ((MlDeparture) -> Unit)? = null,
     boardError: String? = null,
     onAutoRefresh: () -> Unit = {},
     vm: MumbaiLocalViewModel? = null
@@ -1546,7 +1533,7 @@ private fun MumbaiLocalDepartureSection(
                 val rows by vm.betweenRows.collectAsState()
                 val bwLoading by vm.betweenLoading.collectAsState()
                 val openBest = { _: LocalTrainRow -> routeOptions.firstOrNull()?.let { onSelectRoute(it) }; Unit }
-                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openBest)
+                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openBest, onTrackLive = onTrackLive)
                 else MlIndicatorBoard(rows.map { it.asDeparture(fromStation.line) }, null, bwLoading, null) { d ->
                     rows.firstOrNull { it.number == d.trainNumber }?.let(openBest) }
                 // Journey options with changes + fare (unchanged)
@@ -1556,7 +1543,7 @@ private fun MumbaiLocalDepartureSection(
                 }
             } else if (listMode.value) {
                 if (isLoadingLive && departures.isEmpty()) Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AppOrange) }
-                else LocalStationList(departures, speedSel, fromStation.code, fromStation.name, picked == null, onSelectDeparture)
+                else LocalStationList(departures, speedSel, fromStation.code, fromStation.name, picked == null, onSelectDeparture, onTrackLive = onTrackLiveDep)
             } else {
                 MlIndicatorBoard(departures = departures, error = boardError, loading = isLoadingLive,
                     selectedDeparture = selectedDeparture, onSelect = onSelectDeparture)
@@ -1745,13 +1732,15 @@ private fun BoardRow(dep: MlDeparture, selected: Boolean, onClick: () -> Unit) {
                 Text(it, fontSize = 10.sp, color = led.copy(alpha = 0.55f), letterSpacing = 1.sp)
             }
         }
-        Text("%02d:%02d".format(dep.departureMins / 60, dep.departureMins % 60), modifier = Modifier.width(62.dp),
-            style = ledStyle(led, 22.sp), textAlign = TextAlign.Center)
+        Text(minsTo12h(dep.departureMins), modifier = Modifier.width(70.dp),
+            style = ledStyle(led, 20.sp), textAlign = TextAlign.Center)
         Text(when { late == null -> "--"; late <= 0 -> "00"; else -> "%02d".format(late.coerceAtMost(99)) },
             modifier = Modifier.width(40.dp), style = ledStyle(if (late != null && late >= 5) LedRed else led, 22.sp),
             textAlign = TextAlign.Center)
-        Text(when (dep.isFast) { true -> tr("ml.led.f"); false -> tr("ml.led.s"); null -> "-" }, modifier = Modifier.width(28.dp),
-            style = ledStyle(led, 22.sp), textAlign = TextAlign.Center)
+        val sfText  = when { dep.isAc -> "AC"; dep.isFast == true -> tr("ml.led.f"); dep.isFast == false -> tr("ml.led.s"); else -> "-" }
+        val sfColor = when { dep.isAc -> LedCyan; dep.isFast == true -> LedCyan; else -> led }
+        Text(sfText, modifier = Modifier.width(28.dp),
+            style = ledStyle(sfColor, if (dep.isAc) 16.sp else 22.sp), textAlign = TextAlign.Center)
     }
 }
 

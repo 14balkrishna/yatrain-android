@@ -1651,8 +1651,8 @@ private fun AlertPickerSheet(
     onDismiss:   () -> Unit
 ) {
     val sheetState        = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedMin by remember { mutableIntStateOf(15) }
-    val options           = listOf(15, 30, 45, 60)
+    var selectedMin by remember { mutableIntStateOf(5) }
+    val options           = listOf(5, 10, 15, 30)
 
     // ETA label: prefer arrival time, fall back to departure
     val etaDisplay = station.arrival.orEmpty()

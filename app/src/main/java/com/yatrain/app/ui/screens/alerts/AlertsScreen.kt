@@ -23,12 +23,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yatrain.app.i18n.LocalStrings
 import com.yatrain.app.models.SavedStationAlert
 import com.yatrain.app.models.SavedTicket
 import com.yatrain.app.models.SavedTrain
+import com.yatrain.app.services.favourites.FavouriteTrain
+import com.yatrain.app.services.favourites.TrainFavouritesStore
 import com.yatrain.app.ui.components.HeroSection
 import com.yatrain.app.ui.components.ProBannerCard
 import com.yatrain.app.ui.screens.subscription.ProPaywallSheet
@@ -47,9 +50,14 @@ fun AlertsScreen(
     var showPaywall by remember { mutableStateOf(false) }
     val subViewModel: SubscriptionViewModel = viewModel()
     val isPro       by subViewModel.isPro.collectAsStateWithLifecycle()
+    val context     = LocalContext.current
+    val favourites  by TrainFavouritesStore.favourites.collectAsStateWithLifecycle()
 
     // Reload data every time this screen becomes visible
-    LaunchedEffect(Unit) { viewModel.reload() }
+    LaunchedEffect(Unit) {
+        viewModel.reload()
+        TrainFavouritesStore.load(context)
+    }
 
     LazyColumn(
         modifier       = Modifier.fillMaxSize().background(AppBackground),
@@ -152,6 +160,20 @@ fun AlertsScreen(
                     onDelete = { viewModel.deleteTrain(train.id) },
                     onTrack  = { onTrackTrain(train.trainNumber) }
                 )
+            }
+        }
+
+        // ── Favourite Trains ──────────────────────────────────────────────────
+        if (favourites.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    label = "FAVOURITE TRAINS",
+                    title = "Your Favourites",
+                    count = favourites.size
+                )
+            }
+            items(favourites, key = { it.number }) { fav ->
+                FavouriteTrainRow(fav = fav, onTrack = { onTrackTrain(fav.number) })
             }
         }
 
@@ -428,6 +450,48 @@ private fun SavedTrainRow(
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.Close, "Remove train", tint = AppMuted, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+// ── Favourite train row ────────────────────────────────────────────────────────
+
+@Composable
+private fun FavouriteTrainRow(fav: FavouriteTrain, onTrack: () -> Unit) {
+    Card(
+        modifier  = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        shape     = RoundedCornerShape(14.dp),
+        colors    = CardDefaults.cardColors(containerColor = AppCard),
+        border    = BorderStroke(1.dp, AppBorder),
+        elevation = CardDefaults.cardElevation(0.dp),
+        onClick   = onTrack
+    ) {
+        Row(
+            modifier          = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier         = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(AppOrange.copy(0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Favorite, null, tint = AppOrange, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(fav.name.ifBlank { "Local ${fav.number}" }, fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold, color = AppNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(fav.number, fontSize = 12.sp, color = AppOrange, fontWeight = FontWeight.SemiBold)
+                if (fav.fromName.isNotBlank() && fav.toName.isNotBlank()) {
+                    Text("${fav.fromName} → ${fav.toName}", fontSize = 11.sp, color = AppMuted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (fav.departure.isNotBlank()) {
+                    Text("${fav.departure} dep", fontSize = 11.sp, color = AppMuted)
+                }
+            }
+            IconButton(onClick = onTrack, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Outlined.ArrowForward, "Track train", tint = AppOrange, modifier = Modifier.size(16.dp))
             }
         }
     }

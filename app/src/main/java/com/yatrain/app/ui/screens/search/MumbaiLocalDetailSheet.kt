@@ -49,7 +49,7 @@ fun MumbaiLocalDetailSheet(
     val etaText  = if (minsAway <= 0) s.mlDepartingNow else s.mlInMinFmt.format(minsAway)
     var showAlarmMenu by remember { mutableStateOf(false) }
     var showFare      by remember { mutableStateOf(false) }
-    val reminderOptions = listOf(10, 15, 30, 45, 60)
+    val reminderOptions = listOf(5, 10, 15, 30)
 
     val toStation = remember(dep.destinationCode) {
         mumbaiLocalStations.firstOrNull { it.code.equals(dep.destinationCode, ignoreCase = true) }

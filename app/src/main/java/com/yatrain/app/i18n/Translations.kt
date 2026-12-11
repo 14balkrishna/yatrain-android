@@ -39,7 +39,7 @@ fun stringsForCode(code: String): AppStrings = when (code) {
 // ─────────────────────────────────────────────────────────────────────────────
 val EnglishStrings = AppStrings(
     langCode = "en",
-    tabStation = "Station", tabTrack = "Express", tabLocal = "Local Map", tabSleep = "Sleep", tabYou = "You",
+    tabStation = "Station", tabTrack = "Express", tabLocal = "Local Map", tabSleep = "Alerts", tabYou = "You",
     findTrain = "Find Train  →", searchHint = "Train number (e.g. 12951) or 10-digit PNR",
     viewAll = "View all →", cancel = "Cancel",
     homeEyebrow = "WHERE TO TODAY?", homeTitle = "Train Travel,", homeAccent = "Reimagined.",
@@ -105,7 +105,7 @@ val EnglishStrings = AppStrings(
     walkMinutes = "min walk",
     samePlatformWalk = "Same platform — walk along it",
     useFootOverBridge = "Use Foot Over Bridge",
-    sleepEyebrow = "SMART ALERTS", sleepTitle = "Sleep Soundly,", sleepAccent = "Wake On Time.",
+    sleepEyebrow = "SMART ALERTS", sleepTitle = "Stay Informed,", sleepAccent = "Travel Smarter.",
     smartSleep = "Smart Sleep",
     smartSleepDesc = "Get woken up before your station. Search a PNR or train to activate.",
     savedTrainsSection = "SAVED TRAINS", yourWatchlist = "Your Watchlist",
@@ -218,10 +218,11 @@ val EnglishStrings = AppStrings(
     mlFareMonthly   = "Monthly",
     mlFareQuarterly = "Quarterly",
     mlFareCidcoZone = "CIDCO Zone",
-    mlFareApprox     = "Fare may vary based on railway charges",
+    mlFareApprox     = "Approximate fare from the Indian Railways suburban fare table (2024–25), based on rail distance. Check the RailOne app before buying.",
     mlFarePerPerson  = "per person",
     mlFareUnavailable = "Fare not available for this route.",
     mlAlarmSetFmt    = "Daily alarm set for %02d:%02d",
+    mlTrackLiveTrain = "Track Live Train",
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -229,7 +230,7 @@ val EnglishStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val HindiStrings = AppStrings(
     langCode = "hi",
-    tabStation = "स्टेशन", tabTrack = "एक्सप्रेस", tabLocal = "लोकल मैप", tabSleep = "नींद", tabYou = "आप",
+    tabStation = "स्टेशन", tabTrack = "एक्सप्रेस", tabLocal = "लोकल मैप", tabSleep = "अलर्ट", tabYou = "आप",
     findTrain = "ट्रेन खोजें →", searchHint = "PNR, ट्रेन नंबर या टिकट नंबर...",
     viewAll = "सभी देखें →", cancel = "रद्द करें",
     homeEyebrow = "आज कहाँ जाना है?", homeTitle = "रेल सफ़र का", homeAccent = "नया अंदाज़।",
@@ -295,7 +296,7 @@ val HindiStrings = AppStrings(
     walkMinutes = "मिनट की पैदल दूरी",
     samePlatformWalk = "वही प्लेटफार्म — इस पर चलें",
     useFootOverBridge = "फुट ओवर ब्रिज का उपयोग करें",
-    sleepEyebrow = "स्मार्ट अलर्ट", sleepTitle = "चैन से सोएं,", sleepAccent = "समय पर उठें।",
+    sleepEyebrow = "स्मार्ट अलर्ट", sleepTitle = "सूचित रहें,", sleepAccent = "स्मार्ट सफ़र करें।",
     smartSleep = "स्मार्ट स्लीप",
     smartSleepDesc = "आपके स्टेशन से पहले जगाया जाएगा। सक्रिय करने के लिए PNR या ट्रेन खोजें।",
     savedTrainsSection = "सहेजी गई ट्रेनें", yourWatchlist = "आपकी वॉचलिस्ट",
@@ -412,6 +413,7 @@ val HindiStrings = AppStrings(
     mlFarePerPerson  = "प्रति व्यक्ति",
     mlFareUnavailable = "इस मार्ग का किराया उपलब्ध नहीं।",
     mlAlarmSetFmt    = "दैनिक अलार्म %02d:%02d के लिए सेट",
+    mlTrackLiveTrain = "लाइव ट्रेन ट्रैक करें",
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -419,7 +421,7 @@ val HindiStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val MarathiStrings = AppStrings(
     langCode = "mr",
-    tabStation = "स्थानक", tabTrack = "एक्सप्रेस", tabLocal = "लोकल नकाशा", tabSleep = "झोप", tabYou = "तुम्ही",
+    tabStation = "स्थानक", tabTrack = "एक्सप्रेस", tabLocal = "लोकल नकाशा", tabSleep = "अलर्ट", tabYou = "तुम्ही",
     findTrain = "ट्रेन शोधा →", searchHint = "PNR, ट्रेन नंबर किंवा तिकीट नंबर...",
     viewAll = "सर्व पहा →", cancel = "रद्द करा",
     homeEyebrow = "आज कुठे जायचे?", homeTitle = "रेल्वे प्रवासाचा", homeAccent = "नवा अनुभव.",
@@ -485,7 +487,7 @@ val MarathiStrings = AppStrings(
     walkMinutes = "मिनिटांची चाल",
     samePlatformWalk = "तोच प्लॅटफॉर्म — त्यावर चाला",
     useFootOverBridge = "फूट ओव्हर ब्रिज वापरा",
-    sleepEyebrow = "स्मार्ट सूचना", sleepTitle = "शांत झोपा,", sleepAccent = "वेळेवर उठा.",
+    sleepEyebrow = "स्मार्ट सूचना", sleepTitle = "माहिती मिळवा,", sleepAccent = "स्मार्ट प्रवास करा.",
     smartSleep = "स्मार्ट स्लीप",
     smartSleepDesc = "तुमच्या स्थानकापूर्वी जागे होण्यासाठी PNR किंवा ट्रेन शोधा.",
     savedTrainsSection = "जतन केलेल्या ट्रेन", yourWatchlist = "तुमची वॉचलिस्ट",
@@ -602,6 +604,7 @@ val MarathiStrings = AppStrings(
     mlFarePerPerson  = "प्रति व्यक्ती",
     mlFareUnavailable = "या मार्गाचे भाडे उपलब्ध नाही.",
     mlAlarmSetFmt    = "दैनंदिन अलार्म %02d:%02d साठी सेट",
+    mlTrackLiveTrain = "लाइव्ह गाडी ट्रॅक करा",
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -609,7 +612,7 @@ val MarathiStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val GujaratiStrings = AppStrings(
     langCode = "gu",
-    tabStation = "સ્ટેશન", tabTrack = "એક્સપ્રેસ", tabLocal = "લોકલ નકશો", tabSleep = "ઊંઘ", tabYou = "તમે",
+    tabStation = "સ્ટેશન", tabTrack = "એક્સપ્રેસ", tabLocal = "લોકલ નકશો", tabSleep = "અલર્ટ", tabYou = "તમે",
     findTrain = "ટ્રેન શોધો →", searchHint = "PNR, ટ્રેન નંબર અથવા ટિકિટ નંબર...",
     viewAll = "બધું જુઓ →", cancel = "રદ કરો",
     homeEyebrow = "આજ ક્યાં જવું?", homeTitle = "રેલવે મુસાફરીનો", homeAccent = "નવો અનુભવ.",
@@ -675,7 +678,7 @@ val GujaratiStrings = AppStrings(
     walkMinutes = "મિનિટ ચાલ",
     samePlatformWalk = "એ જ પ્લૅટફૉર્મ — તેની સાથે ચાલો",
     useFootOverBridge = "ફૂટ ઓવર બ્રિજ વાપરો",
-    sleepEyebrow = "સ્માર્ટ સૂચનો", sleepTitle = "ચૈનથી સૂઓ,", sleepAccent = "સમયે ઊઠો.",
+    sleepEyebrow = "સ્માર્ટ સૂચનો", sleepTitle = "માહિતગાર રહો,", sleepAccent = "સ્માર્ટ પ્રવાસ કરો.",
     smartSleep = "સ્માર્ટ સ્લીપ",
     smartSleepDesc = "તમારા સ્ટેશન પહેલાં જાગૃત કરવામાં આવશે. સક્રિય કરવા PNR અથવા ટ્રેન શોધો.",
     savedTrainsSection = "સેવ કરેલી ટ્રેનો", yourWatchlist = "તમારી વૉચલિસ્ટ",
@@ -792,6 +795,7 @@ val GujaratiStrings = AppStrings(
     mlFarePerPerson  = "દરેક વ્યક્તિ",
     mlFareUnavailable = "આ રૂટ માટે ભાડું ઉપલબ્ધ નથી.",
     mlAlarmSetFmt    = "દૈનિક અલાર્મ %02d:%02d માટે સેટ",
+    mlTrackLiveTrain = "લાઇવ ટ્રેન ટ્રૅક કરો",
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -799,7 +803,7 @@ val GujaratiStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val TamilStrings = AppStrings(
     langCode = "ta",
-    tabStation = "நிலையம்", tabTrack = "எக்ஸ்பிரஸ்", tabLocal = "லோக்கல் வரைபடம்", tabSleep = "தூக்கம்", tabYou = "நீங்கள்",
+    tabStation = "நிலையம்", tabTrack = "எக்ஸ்பிரஸ்", tabLocal = "லோக்கல் வரைபடம்", tabSleep = "அலர்ட்", tabYou = "நீங்கள்",
     findTrain = "ரயில் கண்டுபிடி →", searchHint = "PNR, ரயில் எண் அல்லது டிக்கெட் எண்...",
     viewAll = "அனைத்தும் காண →", cancel = "ரத்து செய்",
     homeEyebrow = "இன்று எங்கே?", homeTitle = "ரயில் பயணத்தின்", homeAccent = "புதிய அனுபவம்.",
@@ -865,7 +869,7 @@ val TamilStrings = AppStrings(
     walkMinutes = "நிமிட நடை",
     samePlatformWalk = "அதே தளம் — அதில் நடக்கவும்",
     useFootOverBridge = "பாதசாரி பாலத்தை பயன்படுத்துக",
-    sleepEyebrow = "அறிவார்ந்த அறிவிப்புகள்", sleepTitle = "அமைதியாக தூங்குங்கள்,", sleepAccent = "சரியான நேரத்தில் எழுங்கள்.",
+    sleepEyebrow = "அறிவார்ந்த அறிவிப்புகள்", sleepTitle = "தகவலுடன் இருங்கள்,", sleepAccent = "சிறந்த பயணம் செய்யுங்கள்.",
     smartSleep = "ஸ்மார்ட் ஸ்லீப்",
     smartSleepDesc = "உங்கள் நிலையத்திற்கு முன் எழுப்பப்படுவீர்கள். செயல்படுத்த PNR அல்லது ரயில் தேடுங்கள்.",
     savedTrainsSection = "சேமித்த ரயில்கள்", yourWatchlist = "உங்கள் கண்காணிப்பு பட்டியல்",
@@ -982,6 +986,7 @@ val TamilStrings = AppStrings(
     mlFarePerPerson  = "நபருக்கு",
     mlFareUnavailable = "இந்த பாதைக்கு கட்டணம் இல்லை.",
     mlAlarmSetFmt    = "தினசரி அலாரம் %02d:%02d க்கு அமைக்கப்பட்டது",
+    mlTrackLiveTrain = "லைவ் ரயிலை கண்காணி",
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -989,7 +994,7 @@ val TamilStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val TeluguStrings = AppStrings(
     langCode = "te",
-    tabStation = "స్టేషన్", tabTrack = "ఎక్స్‌ప్రెస్", tabLocal = "లోకల్ మ్యాప్", tabSleep = "నిద్ర", tabYou = "మీరు",
+    tabStation = "స్టేషన్", tabTrack = "ఎక్స్‌ప్రెస్", tabLocal = "లోకల్ మ్యాప్", tabSleep = "అలర్ట్", tabYou = "మీరు",
     findTrain = "రైలు కనుగొనండి →", searchHint = "PNR, రైలు నంబర్ లేదా టికెట్ నంబర్...",
     viewAll = "అన్నీ చూడండి →", cancel = "రద్దు",
     homeEyebrow = "ఈరోజు ఎక్కడికి?", homeTitle = "రైలు ప్రయాణానికి", homeAccent = "కొత్త అనుభూతి.",
@@ -1055,7 +1060,7 @@ val TeluguStrings = AppStrings(
     walkMinutes = "నిమిషాల నడక",
     samePlatformWalk = "అదే ప్లాట్‌ఫారం — దానితో నడవండి",
     useFootOverBridge = "ఫుట్ ఓవర్ బ్రిడ్జ్ ఉపయోగించండి",
-    sleepEyebrow = "స్మార్ట్ అలర్ట్‌లు", sleepTitle = "హాయిగా నిద్రపోండి,", sleepAccent = "సమయానికి లేవండి.",
+    sleepEyebrow = "స్మార్ట్ అలర్ట్‌లు", sleepTitle = "సమాచారంతో ఉండండి,", sleepAccent = "స్మార్ట్‌గా ప్రయాణించండి.",
     smartSleep = "స్మార్ట్ స్లీప్",
     smartSleepDesc = "మీ స్టేషన్ ముందు మేల్కొలుపబడతారు. సక్రియం చేయడానికి PNR లేదా రైలు వెతకండి.",
     savedTrainsSection = "సేవ్ చేసిన రైళ్ళు", yourWatchlist = "మీ వాచ్‌లిస్ట్",
@@ -1172,6 +1177,7 @@ val TeluguStrings = AppStrings(
     mlFarePerPerson  = "వ్యక్తికి",
     mlFareUnavailable = "ఈ మార్గానికి అద్దె అందుబాటులో లేదు.",
     mlAlarmSetFmt    = "రోజువారీ అలారం %02d:%02d కి సెట్",
+    mlTrackLiveTrain = "లైవ్ రైలు ట్రాక్ చేయండి",
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1179,7 +1185,7 @@ val TeluguStrings = AppStrings(
 // ─────────────────────────────────────────────────────────────────────────────
 val KannadaStrings = AppStrings(
     langCode = "kn",
-    tabStation = "ನಿಲ್ದಾಣ", tabTrack = "ಎಕ್ಸ್‌ಪ್ರೆಸ್", tabLocal = "ಲೋಕಲ್ ನಕ್ಷೆ", tabSleep = "ನಿದ್ದೆ", tabYou = "ನೀವು",
+    tabStation = "ನಿಲ್ದಾಣ", tabTrack = "ಎಕ್ಸ್‌ಪ್ರೆಸ್", tabLocal = "ಲೋಕಲ್ ನಕ್ಷೆ", tabSleep = "ಅಲರ್ಟ್", tabYou = "ನೀವು",
     findTrain = "ರೈಲು ಹುಡುಕಿ →", searchHint = "PNR, ರೈಲು ಸಂಖ್ಯೆ ಅಥವಾ ಟಿಕೆಟ್ ಸಂಖ್ಯೆ...",
     viewAll = "ಎಲ್ಲ ನೋಡಿ →", cancel = "ರದ್ದು",
     homeEyebrow = "ಇಂದು ಎಲ್ಲಿಗೆ?", homeTitle = "ರೈಲು ಪ್ರಯಾಣಕ್ಕೆ", homeAccent = "ಹೊಸ ಅನುಭವ.",
@@ -1245,7 +1251,7 @@ val KannadaStrings = AppStrings(
     walkMinutes = "ನಿಮಿಷ ನಡಿಗೆ",
     samePlatformWalk = "ಅದೇ ಪ್ಲಾಟ್‌ಫಾರ್ಮ್ — ಅದರ ಉದ್ದಕ್ಕೂ ನಡೆಯಿರಿ",
     useFootOverBridge = "ಫೂಟ್ ಓವರ್ ಬ್ರಿಡ್ಜ್ ಬಳಸಿ",
-    sleepEyebrow = "ಸ್ಮಾರ್ಟ್ ಎಚ್ಚರಿಕೆಗಳು", sleepTitle = "ನೆಮ್ಮದಿಯಿಂದ ಮಲಗಿ,", sleepAccent = "ಸಮಯಕ್ಕೆ ಎಚ್ಚರಗೊಳ್ಳಿ.",
+    sleepEyebrow = "ಸ್ಮಾರ್ಟ್ ಎಚ್ಚರಿಕೆಗಳು", sleepTitle = "ಮಾಹಿತಿ ಪಡೆಯಿರಿ,", sleepAccent = "ಸ್ಮಾರ್ಟ್ ಪ್ರಯಾಣ ಮಾಡಿ.",
     smartSleep = "ಸ್ಮಾರ್ಟ್ ಸ್ಲೀಪ್",
     smartSleepDesc = "ನಿಮ್ಮ ನಿಲ್ದಾಣದ ಮೊದಲು ಎಚ್ಚರಿಸಲಾಗುವುದು. ಸಕ್ರಿಯಗೊಳಿಸಲು PNR ಅಥವಾ ರೈಲು ಹುಡುಕಿ.",
     savedTrainsSection = "ಉಳಿಸಿದ ರೈಲುಗಳು", yourWatchlist = "ನಿಮ್ಮ ವಾಚ್‌ಲಿಸ್ಟ್",
@@ -1362,4 +1368,5 @@ val KannadaStrings = AppStrings(
     mlFarePerPerson  = "ವ್ಯಕ್ತಿಗೆ",
     mlFareUnavailable = "ಈ ಮಾರ್ಗಕ್ಕೆ ಶುಲ್ಕ ಲಭ್ಯವಿಲ್ಲ.",
     mlAlarmSetFmt    = "ದೈನಂದಿನ ಅಲಾರಮ್ %02d:%02d ಗೆ ಸೆಟ್",
+    mlTrackLiveTrain = "ಲೈವ್ ರೈಲು ಟ್ರ್ಯಾಕ್ ಮಾಡಿ",
 )

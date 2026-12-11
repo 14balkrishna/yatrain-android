@@ -11,6 +11,14 @@ enum class MlLine(val displayName: String) {
     WESTERN("Western"), CENTRAL("Central"), HARBOUR("Harbour")
 }
 
+fun minsTo12h(totalMins: Int): String {
+    val h = (totalMins / 60) % 24
+    val m = totalMins % 60
+    val h12 = when { h == 0 -> 12; h > 12 -> h - 12; else -> h }
+    val suffix = if (h >= 12) "P" else "A"
+    return "$h12:${m.toString().padStart(2, '0')}$suffix"
+}
+
 data class MlStation(
     val code: String,
     val name: String,
@@ -35,7 +43,7 @@ data class MlDeparture(
     val platformText: String? = null // platform as RailRadar gives it ("4", "4A"); null = not announced
 ) {
     val departureStr: String
-        get() = "%02d:%02d".format(departureMins / 60, departureMins % 60)
+        get() = minsTo12h(departureMins)
 
     fun minutesAway(nowMins: Int): Int = departureMins - nowMins
 }
@@ -364,11 +372,13 @@ data class MlRouteLeg(
     val departureMins: Int,
     val arrivalMins: Int,
     val platform: Int,
-    val isFast: Boolean? = null
+    val isFast: Boolean? = null,
+    val trainNumber: String? = null,
+    val delayMinutes: Int? = null
 ) {
     val travelMins: Int  get() = arrivalMins - departureMins
-    val departureStr: String get() = "%02d:%02d".format(departureMins / 60 % 24, departureMins % 60)
-    val arrivalStr:   String get() = "%02d:%02d".format(arrivalMins   / 60 % 24, arrivalMins   % 60)
+    val departureStr: String get() = minsTo12h(departureMins)
+    val arrivalStr:   String get() = minsTo12h(arrivalMins)
 }
 
 data class MlWalk(val fromName: String, val toName: String, val walkMins: Int)
@@ -390,7 +400,34 @@ data class MlRouteOption(
     val interchangeCount: Int
         get() = segments.filterIsInstance<MlRouteSegment.Walk>().size
     val firstDepartureStr: String
-        get() = "%02d:%02d".format(firstDepartureMins / 60 % 24, firstDepartureMins % 60)
+        get() = minsTo12h(firstDepartureMins)
+}
+
+/**
+ * Synthesise a one-leg MlRouteOption from a station-board departure.
+ * Used so tapping a local train in the LED board shows the light route detail sheet.
+ */
+fun MlDeparture.toRouteOption(fromStation: MlStation): MlRouteOption? {
+    val toStation = mumbaiLocalStations.firstOrNull { it.code.equals(destinationCode, ignoreCase = true) } ?: return null
+    val travelMins = travelTimeBetween(fromStation.code, destinationCode, line) ?: return null
+    val leg = MlRouteLeg(
+        fromCode     = fromStation.code, fromName = fromStation.name,
+        toCode       = destinationCode,  toName   = destination,
+        line         = line,
+        departureMins = departureMins,
+        arrivalMins   = departureMins + travelMins,
+        platform      = platform,
+        isFast        = isFast,
+        trainNumber   = trainNumber,
+        delayMinutes  = delayMinutes
+    )
+    return MlRouteOption(
+        from              = fromStation,
+        to                = toStation,
+        segments          = listOf(MlRouteSegment.Train(leg)),
+        totalMins         = travelMins,
+        firstDepartureMins = departureMins
+    )
 }
 
 /** Travel time in minutes between two stations on the same line (either direction). */

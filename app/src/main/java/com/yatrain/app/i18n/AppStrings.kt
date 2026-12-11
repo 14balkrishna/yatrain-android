@@ -295,6 +295,7 @@ data class AppStrings(
     val mlFarePerPerson: String,
     val mlFareUnavailable: String,
     val mlAlarmSetFmt: String,
+    val mlTrackLiveTrain: String,
 )
 
 /** CompositionLocal that provides the active [AppStrings] to the tree. */

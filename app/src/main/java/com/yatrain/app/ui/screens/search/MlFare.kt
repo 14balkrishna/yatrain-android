@@ -143,3 +143,60 @@ fun calculateMlFare(from: MlStation, to: MlStation): MlFareResult? {
     val slab   = slabs.firstOrNull { distKm >= it.minKm && distKm <= it.maxKm } ?: return null
     return MlFareResult(distKm, cidco, slab.second, slab.first, slab.ac)
 }
+
+/** Fare lookup using a pre-computed total distance (use for multi-leg routes). */
+fun calculateMlFareByDistance(from: MlStation, to: MlStation, totalDistKm: Double): MlFareResult? {
+    if (totalDistKm <= 0.0) return null
+    val cidco = isCidcoJourney(from, to)
+    val slabs = if (cidco) cidcoSlabs else standardSlabs
+    val slab  = slabs.firstOrNull { totalDistKm >= it.minKm && totalDistKm <= it.maxKm } ?: return null
+    return MlFareResult(totalDistKm, cidco, slab.second, slab.first, slab.ac)
+}
+
+/** Returns all station names between two codes on a line, including origin and destination. */
+fun stationsBetween(fromCode: String, toCode: String, line: MlLine): List<String> {
+    val order = when (line) {
+        MlLine.WESTERN -> westernOrder
+        MlLine.CENTRAL -> centralOrder
+        MlLine.HARBOUR -> harbourOrder
+    }
+    val fi = order.indexOfFirst { it.equals(fromCode, ignoreCase = true) }
+    val ti = order.indexOfFirst { it.equals(toCode,   ignoreCase = true) }
+    if (fi < 0 || ti < 0) return emptyList()
+    val sub = if (fi <= ti) order.subList(fi, ti + 1) else order.subList(ti, fi + 1).reversed()
+    return sub.map { mlStationName(it) }
+}
+
+/** Counts intermediate stops between two stations on a line (excludes origin and destination). */
+fun stopsBetween(fromCode: String, toCode: String, line: MlLine): Int {
+    val order = when (line) {
+        MlLine.WESTERN -> westernOrder
+        MlLine.CENTRAL -> centralOrder
+        MlLine.HARBOUR -> harbourOrder
+    }
+    val fi = order.indexOfFirst { it.equals(fromCode, ignoreCase = true) }
+    val ti = order.indexOfFirst { it.equals(toCode,   ignoreCase = true) }
+    if (fi < 0 || ti < 0) return 0
+    return maxOf(0, kotlin.math.abs(ti - fi) - 1)
+}
+
+/** Returns the display name of the terminus in the direction of travel. */
+fun terminusName(fromCode: String, toCode: String, line: MlLine): String {
+    val order = when (line) {
+        MlLine.WESTERN -> westernOrder
+        MlLine.CENTRAL -> centralOrder
+        MlLine.HARBOUR -> harbourOrder
+    }
+    val fi = order.indexOfFirst { it.equals(fromCode, ignoreCase = true) }
+    val ti = order.indexOfFirst { it.equals(toCode,   ignoreCase = true) }
+    if (fi < 0 || ti < 0) return mlStationName(toCode)
+    val termCode = if (ti > fi) order.last() else order.first()
+    return mlStationName(termCode)
+}
+
+/** Rail distance between two stations identified by code on a given line. */
+fun legDistanceKm(fromCode: String, toCode: String, line: MlLine): Double {
+    val from = mumbaiLocalStations.firstOrNull { it.code.equals(fromCode, ignoreCase = true) } ?: return 0.0
+    val to   = mumbaiLocalStations.firstOrNull { it.code.equals(toCode,   ignoreCase = true) } ?: return 0.0
+    return railDistanceKm(from, to)
+}

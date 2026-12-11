@@ -76,7 +76,7 @@ data class TrainAlert(
 
 object TrainFavouritesStore {
     val IST: ZoneId = ZoneId.of("Asia/Kolkata")
-    val leadOptions = listOf(15, 30, 45, 60)
+    val leadOptions = listOf(5, 10, 15, 30)
 
     private const val PREFS = "yatrain_favourites"
     private const val FAV_KEY = "favourite_trains_v1"

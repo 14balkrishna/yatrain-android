@@ -266,6 +266,12 @@ class MumbaiLocalViewModel : ViewModel() {
     /** Fast/slow kinds present in the current results (filter chips shown only for these). */
     private val _speedsPresent = MutableStateFlow<Set<BwSpeed>>(emptySet())
     val speedsPresent: StateFlow<Set<BwSpeed>> = _speedsPresent.asStateFlow()
+    /** AC-only filter toggle — independent of speed filter. */
+    private val _acOnly = MutableStateFlow(false)
+    val acOnly: StateFlow<Boolean> = _acOnly.asStateFlow()
+    /** True when at least one AC train is in the current result set. */
+    private val _acPresent = MutableStateFlow(false)
+    val acPresent: StateFlow<Boolean> = _acPresent.asStateFlow()
     /** Departure time chosen by the user (epoch ms); null = now. */
     private val _pickedTime = MutableStateFlow<Long?>(null)
     val pickedTime: StateFlow<Long?> = _pickedTime.asStateFlow()
@@ -273,8 +279,9 @@ class MumbaiLocalViewModel : ViewModel() {
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
     private var betweenJob: Job? = null
 
-    fun setSort(v: BwSort) { _sort.value = v; regroup() }
+    fun setSort(v: BwSort)   { _sort.value = v; regroup() }
     fun setSpeed(v: BwSpeed) { _speed.value = v; regroup(); refreshBoardForSpeed() }
+    fun setAcOnly(v: Boolean) { _acOnly.value = v; regroup() }
     private fun refreshBoardForSpeed() { /* station board filters in the UI */ }
 
     /** A time well before now means the same time tomorrow (as iOS). */
@@ -339,8 +346,11 @@ class MumbaiLocalViewModel : ViewModel() {
     }
 
     private fun regroup() {
-        var rows = _betweenAll.value
+        val all = _betweenAll.value
+        _acPresent.value = all.any { it.isAc }
+        var rows = all
         if (_speed.value != BwSpeed.ALL) rows = rows.filter { it.speed == _speed.value }
+        if (_acOnly.value) rows = rows.filter { it.isAc }
         fun arrival(r: LocalTrainRow) = r.minutes + (r.durationMin ?: 10_000)
         _betweenRows.value = when (_sort.value) {
             BwSort.NEXT -> rows.sortedBy { it.minutes }
