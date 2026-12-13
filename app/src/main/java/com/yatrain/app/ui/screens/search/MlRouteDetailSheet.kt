@@ -82,6 +82,7 @@ private fun MlLine.displayNameStr(s: AppStrings): String = when (this) {
 private fun legStations(leg: MlRouteLeg): List<String> =
     stationsBetween(leg.fromCode, leg.toCode, leg.line).takeIf { it.size >= 2 }
         ?: stationsBetweenFromTemplate(leg.fromCode, leg.toCode).takeIf { it.size >= 2 }
+        ?: networkPathNames(leg.fromCode, leg.toCode)        // e.g. Trans-Harbour: Ghansoli → Thane
         ?: listOf(leg.fromName, leg.toName)
 
 private fun MlRouteOption.interchanges(): List<String> =

@@ -159,18 +159,36 @@ private fun netIdFor(code: String): String? {
 }
 
 /** Track km between two app station codes, or null if either isn't on the network. */
-fun networkKm(fromCode: String, toCode: String): Double? {
+fun networkKm(fromCode: String, toCode: String): Double? = networkRoute(fromCode, toCode)?.first
+
+/** Station names along the tracks from one code to the other, both ends included. */
+fun networkPathNames(fromCode: String, toCode: String): List<String>? = networkRoute(fromCode, toCode)?.second
+    ?.mapNotNull { com.yatrain.app.services.local.MumbaiLocalNetwork.station(it)?.name }?.takeIf { it.size >= 2 }
+
+/** Shortest track path over the network: (km, station ids). */
+private fun networkRoute(fromCode: String, toCode: String): Pair<Double, List<String>>? {
     val a = netIdFor(fromCode) ?: return null; val b = netIdFor(toCode) ?: return null
-    if (a == b) return 0.0
-    val dist = mutableMapOf(a to 0.0); val open = java.util.PriorityQueue<Pair<Double, String>>(compareBy { it.first })
+    if (a == b) return 0.0 to listOf(a)
+    val dist = mutableMapOf(a to 0.0); val prev = mutableMapOf<String, String>()
+    val open = java.util.PriorityQueue<Pair<Double, String>>(compareBy { it.first })
     open.add(0.0 to a)
     while (open.isNotEmpty()) {
         val (d, u) = open.poll()
-        if (u == b) return d
+        if (u == b) {
+            val path = generateSequence(b) { prev[it] }.toList().reversed()
+            return d to path
+        }
         if (d > (dist[u] ?: Double.MAX_VALUE)) continue
-        for ((v, w) in netAdj[u].orEmpty()) if (d + w < (dist[v] ?: Double.MAX_VALUE)) { dist[v] = d + w; open.add(d + w to v) }
+        for ((v, w) in netAdj[u].orEmpty()) if (d + w < (dist[v] ?: Double.MAX_VALUE)) { dist[v] = d + w; prev[v] = u; open.add(d + w to v) }
     }
     return null
+}
+
+/** Estimated ride minutes over the network (same rule as the map: km × 1.15 curve at 42 km/h + 0.5 min a stop). */
+fun networkRideMins(fromCode: String, toCode: String): Int? {
+    val (km, path) = networkRoute(fromCode, toCode) ?: return null
+    if (path.size < 2) return null
+    return kotlin.math.round(km * 1.15 / 42.0 * 60 + 0.5 * (path.size - 1)).toInt()
 }
 
 fun railDistanceKm(from: MlStation, to: MlStation): Double {
@@ -243,6 +261,7 @@ fun terminusName(fromCode: String, toCode: String, line: MlLine): String {
 
 /** Rail distance between two stations identified by code on a given line. */
 fun legDistanceKm(fromCode: String, toCode: String, line: MlLine): Double {
+    networkKm(fromCode, toCode)?.takeIf { it > 0.0 }?.let { return it }
     val from = mumbaiLocalStations.firstOrNull { it.code.equals(fromCode, ignoreCase = true) } ?: return 0.0
     val to   = mumbaiLocalStations.firstOrNull { it.code.equals(toCode,   ignoreCase = true) } ?: return 0.0
     return railDistanceKm(from, to)

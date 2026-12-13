@@ -597,14 +597,14 @@ fun MlDeparture.toRouteOption(fromStation: MlStation): MlRouteOption? {
         ?: run {
             val appCode = com.yatrain.app.services.local.RailRadarCodes.forAppStation.entries
                 .firstOrNull { (_, rrCodes) -> rrCodes.any { it.equals(destinationCode, ignoreCase = true) } }?.key
-                ?: return null
-            mumbaiLocalStations.firstOrNull { it.code.equals(appCode, ignoreCase = true) }
+            appCode?.let { c -> mumbaiLocalStations.firstOrNull { it.code.equals(c, ignoreCase = true) } }
         }
+        ?: networkStationFor(destinationCode, destination)              // any suburban stop, e.g. Khopoli, Dahanu Road
         ?: return null
-    // Use resolved app code for travel time; fall back across lines. Unknown → null, so the caller
-    // opens the plain train sheet instead of showing an arrival equal to the departure.
+    // Ride time: the line timetable pattern, else estimated over the full network (Trans-Harbour, branches).
     val travelMins = travelTimeBetween(fromStation.code, toStation.code, line)
         ?: travelTimeBetween(fromStation.code, toStation.code, toStation.line)
+        ?: networkRideMins(fromStation.code, toStation.code)
         ?: return null
     val leg = MlRouteLeg(
         fromCode     = fromStation.code, fromName = fromStation.name,
@@ -625,6 +625,18 @@ fun MlDeparture.toRouteOption(fromStation: MlStation): MlRouteOption? {
         totalMins          = travelMins,
         firstDepartureMins = departureMins
     )
+}
+
+/** A station the app's line tables don't list, taken from the full network (code = its live code). */
+fun networkStationFor(code: String, name: String): MlStation? {
+    val net = com.yatrain.app.services.local.MumbaiLocalNetwork
+    val st = net.stations.firstOrNull { code.uppercase() in it.codes.values } ?: net.find(name) ?: return null
+    val line = when (st.lines.firstOrNull()) {
+        com.yatrain.app.services.local.NetLine.WESTERN -> MlLine.WESTERN
+        com.yatrain.app.services.local.NetLine.CENTRAL, com.yatrain.app.services.local.NetLine.VASAIDIVA -> MlLine.CENTRAL
+        else -> MlLine.HARBOUR
+    }
+    return MlStation(st.codes.values.first(), st.name, line, st.lat, st.lng)
 }
 
 /** Travel time in minutes between two stations on the same line (either direction). */

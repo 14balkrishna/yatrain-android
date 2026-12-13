@@ -698,13 +698,9 @@ fun SearchScreen(
         ProPaywallSheet(viewModel = subViewModel, onDismiss = { showPaywall = false })
     }
 
+    // Every train card opens the journey details screen.
     mlSelectedDeparture?.let { selDep ->
         val syntheticRoute = remember(selDep, mlFromStation) { mlFromStation?.let { selDep.toRouteOption(it) } }
-        val trackSel = {
-            val at = mlFromStation
-            if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${selDep.destinationCode}|${selDep.destination}", selDep.departureStr, selDep.trainNumber, null)
-            else onNavigateToLocal()
-        }
         if (syntheticRoute != null) {
             MlRouteDetailSheet(
                 route      = syntheticRoute,
@@ -713,13 +709,8 @@ fun SearchScreen(
                 onSeeOnMap = { r -> onSeeRouteOnMap(r.mapLink()) }   // the journey path, with this train highlighted
             )
         } else {
-            // Destination or travel time unknown offline: the plain train sheet still works.
-            MumbaiLocalDetailSheet(
-                dep          = selDep,
-                fromStation  = mlFromStation,
-                onDismiss    = { mlViewModel.clearSelectedDeparture() },
-                onTrackTrain = trackSel
-            )
+            // Destination not on the local network at all: nothing to show, so don't leave a dead selection.
+            LaunchedEffect(selDep) { mlViewModel.clearSelectedDeparture() }
         }
     }
 
@@ -1588,7 +1579,7 @@ private fun MumbaiLocalDepartureSection(
                 val rows by vm.betweenRows.collectAsState()
                 val bwLoading by vm.betweenLoading.collectAsState()
                 // Build the route option directly from the already-resolved fromStation/toStation so
-                // the RailRadar code stored in row.toCode doesn't cause a lookup miss in toRouteOption.
+                // the live code stored in row.toCode doesn't cause a lookup miss in toRouteOption.
                 val openRow = openRow@{ row: LocalTrainRow ->
                     val p = row.departure.replace(".", ":").split(":")
                     val depMins = ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0)
@@ -1598,6 +1589,7 @@ private fun MumbaiLocalDepartureSection(
                     val (bFrom, bTo) = mlDirectPair(fromStation, toStation)
                     val dur = row.durationMin
                         ?: travelTimeBetween(bFrom.code, bTo.code, bFrom.line)
+                        ?: networkRideMins(bFrom.code, bTo.code)
                         ?: run { routeOptions.firstOrNull()?.let { onSelectRoute(it) }; return@openRow }
                     val leg = MlRouteLeg(
                         fromCode = bFrom.code, fromName = bFrom.name,
