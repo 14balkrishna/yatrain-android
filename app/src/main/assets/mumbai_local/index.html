@@ -144,12 +144,11 @@ button,input{font:inherit;color:inherit}
   <ul>
     <li><b>Line filters (W / C / H / +):</b> selected lines stay bright and the rest are dimmed. Trains on dimmed lines are hidden.</li>
     <li><b>Journey planner:</b> searches the whole station graph for the fastest route, the route with fewest changes, and an alternative that avoids the first route's interchanges. The ranking is a <b>rule</b> (estimated time + 4 min per change), not an AI model. Times are <b>estimates</b>: they use OSM station distances when available, otherwise ~2.6 min per stop, plus ~5 min wait per boarding. No timetable, fast-train pattern or disruption feed is connected.</li>
-    <li><b>Tickets:</b> no fares are shown unless a verified fare source is connected (<code>?fares=URL</code>, <code>Yatrain.registerFareProvider</code>, or an official fare table via <code>?faretable=URL</code> / <code>Yatrain.registerFareTable</code>, priced on RailRadar's route distance). Each journey option shows its fare and a Check Fares button. "Check Fares" shows fares calculated from the official Indian Railways fare tables. The RailOne app replaced the legacy UTS app for ticket booking.</li>
-    <li><b>Trains:</b> live data comes from <code>?feed=URL</code>. Each train can be sent as stations, e.g. <code>{trainNumber, currentStation, nextStation, progress, direction, track, timestamp}</code>, or as GPS, e.g. <code>{trainNumber, lat, lon, timestamp}</code>. In the Yatrain app, tap 🚆 to track a train number through RailRadar. <b>No simulated or demo trains are ever shown.</b> Trains are found from RailRadar station boards and positioned from GPS shared by passengers on board. Every pointer uses its line's colour; data older than 5 min fades, gets a dashed ring and stops moving.</li>
+    <li><b>Tickets:</b> no fares are shown unless a verified fare source is connected (<code>?fares=URL</code>, <code>Yatrain.registerFareProvider</code>, or an official fare table via <code>?faretable=URL</code> / <code>Yatrain.registerFareTable</code>, priced on the official route distance). Each journey option shows its fare and a Check Fares button. "Check Fares" shows fares calculated from the official Indian Railways fare tables. The RailOne app replaced the legacy UTS app for ticket booking.</li>
+    <li><b>Trains:</b> live data comes from <code>?feed=URL</code>. Each train can be sent as stations, e.g. <code>{trainNumber, currentStation, nextStation, progress, direction, track, timestamp}</code>, or as GPS, e.g. <code>{trainNumber, lat, lon, timestamp}</code>. In the Yatrain app, tap 🚆 to track a train by its number. <b>No simulated or demo trains are ever shown.</b> Trains are found from live station boards and positioned from GPS shared by passengers on board. Every pointer uses its line's colour; data older than 5 min fades, gets a dashed ring and stops moving.</li>
     <li><b>Arrival alerts:</b> sound, a spoken announcement and a notification (if permitted). Alerts that follow a tracked train re-time themselves as it moves. Journey-based alerts are only timers and say so. A web page can only alarm while it is open; phones may pause background tabs.</li>
     <li>Station names use current official spellings. Ram Mandir, Shelu, Atgaon, Thansit, Umbermali, Bhiwandi Road and Kopar were added.</li>
   </ul>
-  <p>Live trains, timetable, station codes and coordinates: RailRadar (api.railradar.in).</p>
 </div>
 <div id="popup" class="panel"></div>
 
@@ -625,7 +624,7 @@ function render(){
 
 /* ═════════════════════ trains ═════════════════════ */
 const STALE_S = 300, DROP_S = 1800;   // crowd-sourced GPS reports arrive every 1–3 min
-const trains = new Map(); let selected = null, follow = false;
+const trains = new Map(); let selected = null, follow = false, focusNum = null;   // focusNum: train opened from the app (others are dimmed)
 function normFix(raw){
   const num = String(raw.trainNumber ?? raw.train_number ?? raw.number ?? raw.id ?? '').trim(); if (!num) return null;
   let ts = raw.timestamp ?? raw.ts ?? raw.time ?? raw.last_updated ?? raw.lastUpdated;
@@ -803,7 +802,10 @@ function renderTrains(){
     node.halo.setAttribute('fill', col); node.halo.setAttribute('opacity', stale ? .15 : .4); const gps = HK.isGps ? HK.isGps(t) : true; node.body.setAttribute('fill', gps ? col : 'var(--panel)'); node.body.setAttribute('stroke', gps ? 'var(--halo)' : col); node.body.setAttribute('stroke-dasharray', gps ? '' : '3 2'); node.arrow.setAttribute('opacity', stale ? .45 : 1); node.dot.setAttribute('opacity', stale ? .45 : 1); node.staleRing.style.display = stale ? '' : 'none';
     node.arrow.setAttribute('transform', t.dir ? `rotate(${ang.toFixed(1)})` : 'scale(0)');
     node.dot.setAttribute('r', t.dir ? 0 : 5); node.dot.setAttribute('fill', col);
-    node.ring.style.display = selected===t.num ? '' : 'none';
+    const focus = selected || focusNum;                                 // tapped train stays bright, every other train fades to ~7%
+    node.g.style.opacity = focus && focus !== t.num ? .07 : 1;
+    if (focus === t.num && node.g.nextSibling) node.g.parentNode.appendChild(node.g);   // draw it above the others
+    node.ring.style.display = selected===t.num || focusNum===t.num ? '' : 'none';
     node.lbl.textContent = t.num + (stale ? ' · stale' : '');
     node.ac.style.display = t.ac && cam.k > 1.6 ? '' : 'none';
     const late = t.delay != null && t.delay >= 2; node.dl.style.display = late && cam.k > 1.6 ? '' : 'none'; if (late) node.dlt.textContent = '+' + Math.round(t.delay) + 'm';
@@ -832,7 +834,7 @@ async function pollFeed(url, every){
 /* ═════════════════════ panels, popups, legend ═════════════════════ */
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmtAge = s => s<60 ? Math.round(s)+' s ago' : s<3600 ? Math.round(s/60)+' min ago' : Math.round(s/3600)+' h ago';
-function selectTrain(num){ selected = num; if (!num) follow = false; needRender = true; if (HK.onTrainSelect) HK.onTrainSelect(num); }
+function selectTrain(num){ selected = num; if (!num){ follow = false; focusNum = null; } needRender = true; if (HK.onTrainSelect) HK.onTrainSelect(num); }
 
 let popupStn = null;
 function showStation(id){
@@ -999,7 +1001,7 @@ function setCenterY(y){
   cam.cy += (off - (cam.cyOffset||0)) / S(); cam.cyOffset = off; cam.customCenter = y != null; needRender = true; otherDirty = true;
 }
 window.__YT = {setCenterY, gxyOf:(lon,lat)=>gxy(lon,lat), RR_CODE_TO_ID, rrCode, removeTrain:num=>{ trains.delete(num); if (selected===num) selectTrain(null); needRender = true; }, ST, ROUTES, LINES, HK, ALIAS, norm, findStation, el, dPath, routeLine, pointAt, toScreen, flyTo, uToK, kToU, setCam, cam, ingest, trains, selectTrain,
-  getSelected:()=>selected, setFollow:v=>{ follow = v; needRender = true; }, requestRender:()=>{ needRender = true; }, ensureGeo, getGeo:()=>geo,
+  getSelected:()=>selected, setFocus:n=>{ focusNum = n || null; needRender = true; }, getFocus:()=>focusNum, setFollow:v=>{ follow = v; needRender = true; }, requestRender:()=>{ needRender = true; }, ensureGeo, getGeo:()=>geo,
   hidePopup, refreshStatus, view:()=>({W, H, S0}), fitWorld};
 window.Yatrain = {ingest, applyTheme, selectTrain, zoomToUi:u=>setCam(uToK(u),cam.cx,cam.cy), flyToStation:id=>{const s=ST[findStation(id)];if(s)setCam(cam.k,s.x,s.y);}, get trains(){return trains;}, stations:ST, routes:ROUTES, toScreen};
 requestAnimationFrame(frame);
@@ -1217,8 +1219,8 @@ const RR = {
   keyProblem(){                                                  // explain a 401 for the key entered on the map
     const k = this.key();
     if (/[^\x21-\x7e]/.test(k)) return `The key entered contains unusual characters (${this.mask(k)}). Paste it again as plain text`;
-    if (!/^rg_/i.test(k)) return `The key entered (${this.mask(k)}) doesn't start with "rg_", so it isn't a key for api.railradar.in. The RAILRADAR_KEY in Yatrain's secrets.properties was for the old railradar.trainman.in service and won't work here`;
-    return `RailRadar rejected the key entered (${this.mask(k)}, 401). Check it matches your RailRadar dashboard, isn't cut off, and hasn't been regenerated`;
+    if (!/^rg_/i.test(k)) return `The key entered (${this.mask(k)}) isn't in the expected format`;
+    return `The key entered was rejected (${this.mask(k)}, 401). Check it isn't cut off and hasn't been regenerated`;
   },
   clean(k){ return String(k || '').replace(/^\s*(authorization|x-api-key)\s*:\s*/i, '').replace(/^\s*bearer\s+/i, '').replace(/["'`\s]/g, ''); },
   budgetLeft(){
@@ -1238,15 +1240,15 @@ const RR = {
       if (remMin != null && remMin !== '') this.remainingMin = +remMin;
       if (remMonth != null && remMonth !== '') this.remainingMonth = +remMonth;
       let j = null; try{ j = JSON.parse(body); }catch{}
-      if (status === 0) throw new Error(this.lastError = 'RailRadar unreachable (network)');
+      if (status === 0) throw new Error(this.lastError = 'Live train data unreachable (network)');
       if (status === 401 || status === 403){ this.ok = false; this.authStatus = status;
-        const where = NATIVE ? "the app's RAILRADAR_KEY (secrets.properties)" : 'the key entered on the map';
-        this.lastError = status === 403 ? `RailRadar says the plan for ${where} is inactive or the key was revoked (403)`
-          : (!NATIVE && !this.key()) ? 'Enter your RailRadar API key to see live trains'
-          : NATIVE ? `RailRadar rejected ${where} (401). Use the key from your RailRadar dashboard for api.railradar.in.`
+        const where = NATIVE ? "the app" : 'the key entered on the map';
+        this.lastError = status === 403 ? (NATIVE ? 'Live train data is unavailable right now' : `Live access for ${where} is inactive (403)`)
+          : (!NATIVE && !this.key()) ? 'Enter your live data key to see live trains'
+          : NATIVE ? 'Live train data is unavailable right now'
           : this.keyProblem();
         throw new Error(this.lastError); }
-      if (status === 429){ this.remainingMin = 0; throw Object.assign(new Error(this.lastError = 'RailRadar rate limit reached; slowing down'), {budget:true}); }
+      if (status === 429){ this.remainingMin = 0; throw Object.assign(new Error(this.lastError = 'Live updates paused briefly; retrying shortly'), {budget:true}); }
       if (!j || j.success === false){ const code = j && j.error && j.error.code; throw Object.assign(new Error(code || ('HTTP ' + status)), {status, code}); }
       this.ok = true; this.lastError = '';
       this.cache.set(path, {t: Date.now(), data: j.data}); return j.data;
@@ -1291,7 +1293,7 @@ const Live = {
   },
   interval(t){ const w = this.weight(t); return w >= 8 ? this.POS_NEAR : w >= 6 ? this.POS_SEL : w >= 3 ? this.POS_VIS : this.POS_BG; },
   tick(){
-    if (!NATIVE && !RR.key()){ if (RR.ok !== false){ RR.ok = false; RR.lastError = 'Enter your RailRadar API key to see live trains'; liveChanged(); } return; }
+    if (!NATIVE && !RR.key()){ if (RR.ok !== false){ RR.ok = false; RR.lastError = 'Enter your live data key to see live trains'; liveChanged(); } return; }
     if (document.hidden || !navigator.onLine || RR.ok === false) return;
     const now = Date.now(), jobs = [];
     const late = due => 1 + Math.max(0, now - due)/60e3;            // minutes overdue
@@ -1450,7 +1452,7 @@ function liveChanged(){
   liveTimer = setTimeout(() => {
     const s = Live.summary();
     HK.statusExtra = (navigator.onLine ? '' : 'Offline: positions are last known · ') +
-      (RR.ok === false ? RR.lastError : `RailRadar live GPS: ${s.gps} trains` + (s.noGps ? ` (+${s.noGps} without GPS${showNoGps ? '' : ', hidden'})` : '') + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
+      (RR.ok === false ? RR.lastError : `Live GPS: ${s.gps} trains` + (s.noGps ? ` (+${s.noGps} without GPS${showNoGps ? '' : ', hidden'})` : '') + (RR.remainingMonth != null ? ` · ${RR.remainingMonth.toLocaleString()} requests left this month` : '') + (RR.lastError ? ' · ' + RR.lastError : ''));
     Y.refreshStatus();
     const ban = $('banner');                       // make a key problem impossible to miss
     if (RR.ok === false){ ban.textContent = '⚠ ' + RR.lastError + (NATIVE ? '' : ' (tap here)'); ban.style.display = 'block'; ban.style.cursor = NATIVE ? '' : 'pointer'; ban.onclick = NATIVE ? null : () => Views.tracknum(); }
@@ -1466,7 +1468,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) Live
 const Timetable = {
   async leg(fromId, toId, svc){
     const fc = Y.rrCode(fromId, svc), tc = Y.rrCode(toId, svc);
-    if (!fc || !tc) throw new Error('no RailRadar code for ' + (!fc ? ST[fromId].name : ST[toId].name));
+    if (!fc || !tc) throw new Error('no timetable listing for ' + (!fc ? ST[fromId].name : ST[toId].name));
     const date = IST.date(), key = `yt-tt:${date}:v2:${fc}:${tc}`;
     let list = store.get(key, null);
     if (!list){
@@ -1482,7 +1484,7 @@ const Timetable = {
     const now = IST.min(); let t = now; const legs = [];
     for (let i = 0; i < o.legs.length; i++){
       const L = o.legs[i], list = await this.leg(L.from, L.to, L.svc);
-      if (!list.length) return {error:`RailRadar lists no local train ${ST[L.from].name} → ${ST[L.to].name}`};
+      if (!list.length) return {error:`No local train is listed ${ST[L.from].name} → ${ST[L.to].name}`};
       const ready = t + (i ? CFG.WALK_MIN : 0), minH = Math.min(...list.map(x => x.halts ?? 99)), mixed = list.some(x => (x.halts ?? 99) > minH);
       const cands = list.map(x => ({...x, depAbs: x.dep + (x.dep < ready - 120 ? 1440 : 0)})).filter(x => x.depAbs >= ready).sort((a,b) => a.depAbs - b.depAbs);
       if (!cands.length) return {error:`No more trains today ${ST[L.from].name} → ${ST[L.to].name}`};
@@ -1723,20 +1725,20 @@ const Assistant = {
 
 /* ═══ TrainTrackingService ═══ */
 const Tracking = {
-  modeLabel(t){ if (t.provider === 'RailRadar') return t.trackingMode === 'real-time' ? (t.hasGps ? 'Live GPS from passengers on board (RailRadar)' : 'Live, station level (RailRadar has no GPS coordinates for this run)') : t.trackingMode === 'station board' ? 'At station, per RailRadar live board (refining…)' : `RailRadar · ${t.trackingMode || 'mode not stated'}`; return t.mode === 'GPS' ? 'Live GPS' : 'Live station reports' + (t.provider ? ' · ' + t.provider : ''); },
+  modeLabel(t){ if (t.provider === 'RailRadar') return t.trackingMode === 'real-time' ? (t.hasGps ? 'Live GPS from passengers on board' : 'Live, station level (no GPS for this run)') : t.trackingMode === 'station board' ? 'At station, per the live board (refining…)' : `Live · ${t.trackingMode || 'mode not stated'}`; return t.mode === 'GPS' ? 'Live GPS' : 'Live station reports' + (t.provider ? ' · ' + t.provider : ''); },
   rate(t){ const h = t.hist || []; if (h.length < 2) return null; const a = h[0], b = h[h.length-1], dt = (b.ts-a.ts)/1000; if (dt < 20) return null; const r = Math.abs(b.rr-a.rr)/dt; return r > 0.0005 ? r : null; },
   etaTo(t, id){
     if (!t.route || !t.dir) return null;
     const idx = t.route.ids.indexOf(id);
     if (t.state === 'stale') return {sec:null, stale:true, basis:'stale data'};
     if (idx < 0){                                                 // beyond where the map's drawn route ends (e.g. Turbhe → Vashi branch): RailRadar's own expected time
-      if (t.sched && t.sched[id]){ const sec = (t.sched[id] - Date.now())/1000; return sec < -60 ? {sec:0, passed:true, basis:'tracking'} : {sec:Math.max(0, sec), basis:'RailRadar timetable + live delay'}; }
+      if (t.sched && t.sched[id]){ const sec = (t.sched[id] - Date.now())/1000; return sec < -60 ? {sec:0, passed:true, basis:'tracking'} : {sec:Math.max(0, sec), basis:'timetable + live delay'}; }
       return null;
     }
     const delta = t.dir === 'down' ? idx - t.rrTo : t.rrTo - idx;
     if (Math.abs(delta) < 0.03) return {sec:0, at:true, basis:'tracking'};
     if (delta < 0) return {sec:0, passed:true, basis:'tracking'};
-    if (t.sched && t.sched[id]) return {sec:Math.max(0, (t.sched[id] - Date.now())/1000), basis:'RailRadar timetable + live delay', stops:Math.ceil(delta-0.03)};
+    if (t.sched && t.sched[id]) return {sec:Math.max(0, (t.sched[id] - Date.now())/1000), basis:'timetable + live delay', stops:Math.ceil(delta-0.03)};
     const age = (Date.now() - t.last.ts)/1000, r = this.rate(t);
     return r ? {sec:Math.max(0, delta/r - age), basis:'observed movement', stops:Math.ceil(delta-0.03)} : {sec:Math.max(0, delta*CFG.STOP_MIN*60 - age), basis:`~${CFG.STOP_MIN} min per stop`, stops:Math.ceil(delta-0.03)};
   },
@@ -1787,7 +1789,7 @@ const FareService = {
   validTable(t){ return t && t.source && Array.isArray(t.slabs) && t.slabs.length && t.slabs.every(x => +x.upToKm > 0) ? {...t, slabs:[...t.slabs].sort((a,b) => a.upToKm - b.upToKm)} : null; },
   fromTable(t, km){
     const slab = t.slabs.find(x => km <= +x.upToKm); if (!slab) return [];
-    const src = `${t.source}${t.effective ? ' · effective ' + t.effective : ''} · ${km} km (RailRadar)`;
+    const src = `${t.source}${t.effective ? ' · effective ' + t.effective : ''} · ${km} km`;
     return ['sj2','rt2','sj1','rt1','ac'].filter(k => slab[k] != null).map(k => ({type:k, fare:slab[k], currency:'₹', source:src}));
   }
 };
@@ -1819,6 +1821,25 @@ const Journey = {
   },
   clear(){ this.to = null; $('inTo').value = ''; this.opts = []; this.err = null; this.sel = 0; this.draw(); Sheet.close(); if (typeof SearchCard !== 'undefined') SearchCard.refresh(); },
   select(i){ this.sel = i; this.userPicked = true; this.draw(); Views.journey(null, true); },
+  /* Opened from the app with its exact route: select the option changing at exactly these stations
+     (none = direct). If the planner didn't offer it, build it leg by leg through the interchanges. */
+  pinVia(via){
+    if (!this.from || !this.to) return false;
+    const want = via.join('>');
+    let i = this.opts.findIndex(o => o.interchanges.join('>') === want);
+    if (i < 0){
+      const pts = [this.from, ...via, this.to]; let legs = [];
+      for (let k = 0; k < pts.length - 1 && legs; k++){
+        const seg = pts[k] === pts[k+1] ? [] : Planner.search(pts[k], pts[k+1], {changePenalty:999});
+        legs = seg ? legs.concat(seg) : null;
+      }
+      if (legs && legs.length){ const o = Planner.summarize(legs); o.kind = 'Your route'; o.reasons = []; this.opts.unshift(o); i = 0; }
+    }
+    if (i < 0) return false;
+    this.sel = i; this.userPicked = true; this.draw();
+    if (Sheet.mode === 'journey') Views.journey(null, true);
+    return true;
+  },
   ttState: '', ttError: '',
   async loadFares(key, opts){
     await Promise.all(opts.map(async o => { o.fare = await FareService.get(this.from, this.to, o.tt ? o.tt.km : null).catch(() => ({verified:false, fares:[]})); }));
@@ -1941,15 +1962,15 @@ const Views = {
             return (i ? `<div class="xfer">Change at <b>${esc(ST[L.from].name)}</b> · ~${CFG.WALK_MIN} min walk · train leaves ${g.wait} min after you arrive</div>` : '') +
             `<div class="leg" style="--c:${SVC[L.svc].color}"><div class="bar"></div><p><b>${fmtHM(p.depAbs)}</b> ${esc(ST[L.from].name)} → <b>${fmtHM(p.depAbs + g.dur)}</b> ${esc(ST[L.to].name)}<br>
               <small>${esc(p.name)} · ${esc(p.n)}${g.kind ? ' · ' + g.kind : ''}${g.ac ? ' · AC' : ''} · ${g.dur} min${i === 0 ? ` · leaves in ${Math.max(0, g.wait)} min` : ''}</small></p></div>`; }).join('')}
-            <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)} ${fmtHM(o.tt.arrive)}</b><br><small>Timetable from RailRadar. Live delays aren't added; check the train's live status.</small></p></div></div>`;
+            <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)} ${fmtHM(o.tt.arrive)}</b><br><small>From the timetable. Live delays aren't added; check the train's live status.</small></p></div></div>`;
           html += `<p class="note"><b>Later trains from ${esc(ST[o.legs[0].from].name)}:</b> ${o.tt.legs[0].next.slice(1).map(x => `${fmtHM(x.dep)} ${x.kind ? x.kind[0] : ''}${x.ac ? ' AC' : ''} (${x.n})`).join(' · ') || 'none listed'}</p>`;
         } else {
           html += `<div class="legs">${Assistant.steps(o).map(s => s.xfer ? `<div class="xfer">${s.html}</div>` : `<div class="leg" style="--c:${SVC[s.leg.svc].color}"><div class="bar"></div>${s.html}</div>`).join('')}
-          <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)}</b><br><small>~${fmtMin(o.total)} from now, an <b>estimate</b> (${Journey.ttState === 'loading' ? 'loading the RailRadar timetable…' : 'timetable unavailable: ' + esc(o.ttErr || Journey.ttError || 'no data')})</small></p></div></div>`;
+          <div class="leg" style="--c:#c83232"><div class="bar" style="height:10px;border-radius:50%"></div><p><b>Arrive ${esc(ST[Journey.to].name)}</b><br><small>~${fmtMin(o.total)} from now, an <b>estimate</b> (${Journey.ttState === 'loading' ? 'loading the timetable…' : 'timetable unavailable: ' + esc(o.ttErr || Journey.ttError || 'no data')})</small></p></div></div>`;
         }
         const nt = Assistant.nextTrain(o);
         html += `<p class="note"><b>Next tracked train:</b> ${nt ? `${esc(nt.t.num)} reaches ${esc(ST[o.legs[0].from].name)} in ${etaText(nt.eta)}` : 'none reporting live on this leg right now.'}</p>`;
-        html += `<p class="note"><b>How this was chosen:</b> ${o.tt ? `each route is timed with the next real departures from RailRadar's timetable (local trains only), including the wait at each change; ranked by arrival time + ${CFG.DISCOMFORT_PER_CHANGE} min per change.` : `rule-based estimate (~${CFG.STOP_MIN} min per stop, or station distance at ${CFG.KMH} km/h) until the timetable loads.`} Platform numbers appear in a train's live status when RailRadar reports them.</p>`;
+        html += `<p class="note"><b>How this was chosen:</b> ${o.tt ? `each route is timed with the next real departures from the timetable (local trains only), including the wait at each change; ranked by arrival time + ${CFG.DISCOMFORT_PER_CHANGE} min per change.` : `rule-based estimate (~${CFG.STOP_MIN} min per stop, or station distance at ${CFG.KMH} km/h) until the timetable loads.`} Platform numbers appear in a train's live status when they're reported.</p>`;
         html += `<div class="ctas"><button class="btn primary big" data-act="show-route">Show Route</button><button class="btn" data-act="tickets">Tickets</button><button class="btn" data-act="alert">🔔 Arrival alert</button><button class="btn" data-act="mytime">📍 Time to my Location</button></div>`;
       }
     }
@@ -1963,11 +1984,11 @@ const Views = {
       <dt>Direction</dt><dd>${esc(s.dir)}</dd>
       <dt>Destination</dt><dd>${esc(t.dest || '—')}${t.ac ? ' · <b>AC</b>' : ''}${t.trackName && /FAST|SLOW/.test(t.trackName) ? '' : ''}</dd>
       <dt>Delay</dt><dd>${t.delay == null ? '—' : t.delay <= 0 ? 'On time' : `<span class="err">${Math.round(t.delay)} min late</span>`}</dd>
-      ${t.platform ? `<dt>Platform</dt><dd>${esc(t.platform)} <small>(RailRadar)</small></dd>` : ''}
+      ${t.platform ? `<dt>Platform</dt><dd>${esc(t.platform)}</dd>` : ''}
       <dt>Now</dt><dd>${esc(s.current)}</dd>
       <dt>Next station</dt><dd>${s.next ? esc(ST[s.next].name)+' · '+etaText(s.nextEta) : '—'}</dd>
       <dt>Last update</dt><dd>${fmtAge(s.age)}${t.tsFetch ? ' <small>(time fetched; the provider gave no timestamp)</small>' : ''}</dd>${t.provider ? `<dt>Source</dt><dd>${esc(t.provider)}</dd>` : ''}
-      <dt>Position</dt><dd>${t.projected > 1 && t.motion ? (t.motion.src === 'gps' ? `Moving · projected from GPS ${Math.round(t.projected)} s ago at ${Math.round(t.motion.speed)} km/h` : `Moving · estimated along the track at ${Math.round(t.motion.speed)} km/h (RailRadar's usual speed for this stretch), last live report ${Math.round(t.projected)} s ago`) : t.trackingMode === 'real-time' ? (t.hasGps ? 'Exact GPS fix' : 'At / leaving the station shown (live, no coordinates)') : 'Station-level'}</dd>
+      <dt>Position</dt><dd>${t.projected > 1 && t.motion ? (t.motion.src === 'gps' ? `Moving · projected from GPS ${Math.round(t.projected)} s ago at ${Math.round(t.motion.speed)} km/h` : `Moving · estimated along the track at ${Math.round(t.motion.speed)} km/h (the usual speed for this stretch), last live report ${Math.round(t.projected)} s ago`) : t.trackingMode === 'real-time' ? (t.hasGps ? 'Exact GPS fix' : 'At / leaving the station shown (live, no coordinates)') : 'Station-level'}</dd>
       <dt>Tracking</dt><dd>${esc(s.mode)}${t.state==='stale'?' · <span class="err">stale, position not updating</span>':''}${t.ambiguous?' · line ambiguous':''}</dd>
       <dt>Track</dt><dd>${esc(t.trackName || '—')}</dd></dl>
       ${s.nextEta && s.nextEta.basis ? `<p class="note">ETAs are estimates from ${esc(s.nextEta.basis)}.</p>` : ''}
@@ -2059,8 +2080,8 @@ const Views = {
         <small class="rowmsg" data-msg="${esc(r.num)}"></small></span><span></span></li>`).join('');
     const html = `<p style="margin:2px 0 6px"><span class="pill" style="background:${col};color:#fff">${SVC[L.svc].name}</span> <b>${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}</b> · ${L.edges.length} stop${L.edges.length > 1 ? 's' : ''} · towards ${esc(L.towards)}</p>
       ${last ? '' : `<p class="note">Then change to the ${SVC[o.legs[i+1].svc].name} line at <b>${esc(ST[L.to].name)}</b>.</p>`}
-      <ol class="stops">${list || `<li><span></span><span class="note">${Journey.ttState === 'loading' ? 'Loading the RailRadar timetable…' : 'No trains listed for this stretch right now.'}</span><span></span></li>`}</ol>
-      <p class="note">Times from RailRadar's timetable; live status where RailRadar is tracking the train. One ticket covers your whole journey${o.legs.length > 1 ? ' including changes' : ''}.</p>
+      <ol class="stops">${list || `<li><span></span><span class="note">${Journey.ttState === 'loading' ? 'Loading the timetable…' : 'No trains listed for this stretch right now.'}</span><span></span></li>`}</ol>
+      <p class="note">Times from the timetable; live status where the train is being tracked. One ticket covers your whole journey${o.legs.length > 1 ? ' including changes' : ''}.</p>
       <div class="ctas"><button class="btn" data-act="leg-buy">Check Fares</button><button class="btn" data-act="leg-alert" data-dest="${L.to}" data-arr="${g ? g.pick.depAbs + g.dur : ''}">🔔 Alert before ${esc(ST[L.to].name)}</button><button class="btn" data-act="show-route">Complete Route</button><button class="btn" data-act="clear-route">Clear Route</button></div>`;
     Sheet.open('leg', `Leg ${i+1} of ${o.legs.length} · ${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}`, html, i, keep ? null : true);
   },
@@ -2086,7 +2107,7 @@ const Views = {
     if (Live.nearStation === sid) for (const x of Live.nearList){
       if (rows.has(x.num) || x.type === 'departed' || !x.when) continue;
       const tr = Y.trains.get(x.num);
-      rows.set(x.num, {num:x.num, name:x.name, sec:Math.max(0, (x.when - now)/1000), line:tr && tr.route ? tr.route.line : null, live:false, basis:'RailRadar live board', delay:x.delay, platform:x.platform, ac:x.ac, at:x.type === 'at-station'});
+      rows.set(x.num, {num:x.num, name:x.name, sec:Math.max(0, (x.when - now)/1000), line:tr && tr.route ? tr.route.line : null, live:false, basis:'live station board', delay:x.delay, platform:x.platform, ac:x.ac, at:x.type === 'at-station'});
     }
     const onRoute = r => leg0 && leg0.from === sid && r.line && SERVICE[r.line] === leg0.svc && (!r.dir || r.dir === leg0.dir);
     const list = [...rows.values()].sort((a,b) => a.sec - b.sec).slice(0, 8);
@@ -2096,8 +2117,8 @@ const Views = {
       <ol class="stops">${list.map(r => `<li style="--c:${r.line ? LINES[r.line].color : 'var(--muted)'}"><i></i><span><b>${esc(r.num)}</b> ${esc(r.name)}${r.ac ? ' · AC' : ''}${onRoute(r) ? ' <span class="tag you">ON YOUR ROUTE</span>' : ''}<br>
           <small>${r.at || r.sec < 30 ? '<b>at / arriving now</b>' : 'reaches you in <b>' + fmtMin(r.sec/60) + '</b>'}${r.platform ? ' · PF ' + esc(r.platform) : ''}${r.delay > 0 ? ` · <span class="err">+${Math.round(r.delay)} min</span>` : ''} · ${r.live ? 'live' : 'board'} (${esc(r.basis)})</small>
           <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="mytime-alert" data-num="${esc(r.num)}" data-st="${sid}" data-sec="${Math.round(r.sec)}">🔔 Alert</button></span><small class="rowmsg" data-msg="${esc(r.num)}"></small></span><span></span></li>`).join('')
-        || '<li><span></span><span class="note">No trains due at your station in the next 15 minutes, per RailRadar.</span><span></span></li>'}</ol>
-      <p class="note">Uses your live location and RailRadar (live train positions + your station's live board, refreshed every minute). Times are RailRadar's expected times with the current delay.</p>`;
+        || '<li><span></span><span class="note">No trains due at your station in the next 15 minutes.</span><span></span></li>'}</ol>
+      <p class="note">Uses your live location, live train positions and your station's live board, refreshed every minute. Times are expected times with the current delay.</p>`;
     Sheet.open('mytime', '📍 Time to my Location', html, null, keep ? null : true);
   },
   tracknum(_, keep){
@@ -2108,7 +2129,7 @@ const Views = {
       <span>${on ? `<button class="btn" data-act="tracknum-view" data-num="${esc(n)}">View</button>` : ''} <button class="btn" data-act="tracknum-stop" data-num="${esc(n)}">Stop</button></span></li>`; }).join('');
     const needKey = !NATIVE && (!RR.key() || RR.ok === false);
     const keyBox = NATIVE ? (RR.ok === false ? `<p class="err">${esc(RR.lastError)}</p>` : '') :
-      `<details class="note" ${needKey || RR.keyTest ? 'open' : ''}><summary><b>RailRadar API key</b> ${RR.ok === true ? '<span class="tag live">WORKING</span>' : RR.key() ? (RR.ok === false ? '<span class="tag unmatched">REJECTED</span>' : '') : '<span class="tag unmatched">NOT SET</span>'}</summary>
+      `<details class="note" ${needKey || RR.keyTest ? 'open' : ''}><summary><b>Live data key</b> ${RR.ok === true ? '<span class="tag live">WORKING</span>' : RR.key() ? (RR.ok === false ? '<span class="tag unmatched">REJECTED</span>' : '') : '<span class="tag unmatched">NOT SET</span>'}</summary>
       ${RR.ok === false && RR.key() ? `<p class="err">${esc(RR.lastError)}</p>` : ''}
       <div class="field" style="margin-top:6px"><label for="rrKey">Key</label><input id="rrKey" type="password" placeholder="rg_…" autocomplete="off" spellcheck="false" value="${esc(RR.key())}"><button class="iconbtn" data-act="rrkey-save" aria-label="Save and test key">✓</button></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0"><button class="btn primary" data-act="rrkey-save">Save &amp; test</button>${RR.key() ? '<button class="btn" data-act="rrkey-clear">Remove key</button>' : ''}</div>
@@ -2122,10 +2143,10 @@ const Views = {
         const when = x.type === 'at-station' ? '<b>at platform now</b>' : x.type === 'departed' ? `left ${m != null ? Math.abs(m) + ' min ago' : ''}` : `due ${m != null ? (m <= 0 ? 'now' : 'in ' + m + ' min') : ''}`;
         const col = tr && tr.route ? LINES[tr.route.line].color : 'var(--muted)';
         return `<li style="--c:${col}"><i></i><span><b>${esc(x.num)}</b> ${esc(x.name || '')}${x.ac ? ' · AC' : ''}<br><small>${when}${x.platform ? ' · PF ' + esc(x.platform) : ''}${x.delay > 0 ? ` · <span class="err">+${x.delay} min</span>` : ''}</small></span>
-          <span>${tr && tr.state !== 'unmatched' ? `<button class="btn" data-act="tracknum-view" data-num="${esc(x.num)}">View</button>` : ''}</span></li>`; }).join('')}</ol>` : '<p class="note">No trains due within 15 minutes, per RailRadar.</p>') +
-        `<p class="note">From RailRadar's live board for your station, refreshed every minute${Live.nearAt ? ` (${Math.round((Date.now() - Live.nearAt)/1000)} s ago)` : ''}.</p>`
+          <span>${tr && tr.state !== 'unmatched' ? `<button class="btn" data-act="tracknum-view" data-num="${esc(x.num)}">View</button>` : ''}</span></li>`; }).join('')}</ol>` : '<p class="note">No trains due within 15 minutes.</p>') +
+        `<p class="note">From the live board for your station, refreshed every minute${Live.nearAt ? ` (${Math.round((Date.now() - Live.nearAt)/1000)} s ago)` : ''}.</p>`
       : '<p class="note">Tap ⌖ (or set your From station) to watch the trains at your station closely.</p>';
-    const html = (needKey ? keyBox : '') + near + `<p class="note">Live GPS trains per line: ${perLine}</p><p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains RailRadar has no GPS for (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} RailRadar station boards. RailRadar only has GPS when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
+    const html = (needKey ? keyBox : '') + near + `<p class="note">Live GPS trains per line: ${perLine}</p><p class="note"><b>${sum.gps}</b> trains with live GPS on the map${sum.noGps ? `, plus ${sum.noGps} running trains without GPS (${showNoGps ? 'shown hollow' : 'hidden; turn on in Legend'})` : ''}. Trains are found from ${sum.boards} live station boards. GPS is available only when a passenger on board shares it. Positions refresh every 30 s to 4 min depending on what you're looking at, to stay within your API quota${RR.remainingMonth != null ? ` (<b>${RR.remainingMonth.toLocaleString()}</b> requests left this month)` : ''}.${RR.lastError ? `<br><span class="err">${esc(RR.lastError)}</span>` : ''}</p>
       <div class="field"><label for="trackNoIn">Train no.</label><input id="trackNoIn" inputmode="numeric" placeholder="e.g. 95220" autocomplete="off"><button class="iconbtn" data-act="tracknum-go" aria-label="Track">→</button></div>
       <ol class="stops">${rows || '<li><span></span><span class="note">Add a train number to always keep it on the map.</span><span></span></li>'}</ol>${needKey ? '' : keyBox}`;
     Sheet.open('tracknum', '🚆 Live trains', html, null, keep ? null : false);
@@ -2299,7 +2320,7 @@ $('sheetBody').addEventListener('click', async e => {
   else if (act === 'tracknum-view'){ if (Y.trains.get(b.dataset.num)) Y.selectTrain(b.dataset.num); }
   else if (act === 'rrkey-save'){
     const v = RR.clean($('rrKey').value); if (!v){ RR.keyTest = '<p class="err">Paste your key first.</p>'; Views.tracknum(null, true); return; }
-    store.set('yt-rr-key', v); RR.ok = null; RR.lastError = ''; RR.keyTest = '<small>Testing with RailRadar…</small>'; Views.tracknum(null, true);
+    store.set('yt-rr-key', v); RR.ok = null; RR.lastError = ''; RR.keyTest = '<small>Testing the key…</small>'; Views.tracknum(null, true);
     RR.cache.delete('/v1/lookup/search/stations?q=Thane&limit=1');
     try{ await RR.get('/v1/lookup/search/stations?q=Thane&limit=1', {force:true});
       RR.keyTest = `<p style="color:var(--accent)"><b>✓ Key works.</b>${RR.remainingMonth != null ? ` ${RR.remainingMonth.toLocaleString()} requests left this month.` : ''} Loading live trains…</p>`;
@@ -2389,8 +2410,18 @@ if (linkQ.get('from') || linkQ.get('to')){
   if (linkFrom) Journey.setFrom(linkFrom);
   if (linkTo) Journey.setTo(linkTo);
   // See on Map: route drawn, overlay folded down.  Plan Journey (&plan=1): overlay stays open with options, legs and CTAs.
-  const planOpen = linkQ.get('plan') === '1';
-  if (linkFrom && linkTo) setTimeout(() => { if (!planOpen && !isDesktop() && Sheet.mode && !$('sheet').classList.contains('collapsed')) Sheet.toggle(); Journey.fit(); }, 350);
+  const planOpen = linkQ.get('plan') === '1', tracking = !!linkQ.get('track_at');
+  // The app's own route: change exactly where the app said (&via=code|name,code|name; empty = direct).
+  if (linkFrom && linkTo && linkQ.has('via')){
+    const via = linkQ.get('via').split(',').map(resolveStation).filter((id, k, a) => id && id !== linkFrom && id !== linkTo && a.indexOf(id) === k);
+    Journey.pinVia(via);
+  }
+  // Show this route: the train on it (&train=) stays bright, every other train is dimmed.
+  const linkTrain = (linkQ.get('train') || '').trim();
+  if (linkTrain && !tracking){ Y.setFocus(linkTrain); Live.track(linkTrain); }
+  // Show the path itself: fold the sheet down (again once timetable times arrive and refresh it), then fit the route.
+  const showPath = () => { if (!planOpen && !isDesktop() && Sheet.mode && !$('sheet').classList.contains('collapsed')) Sheet.toggle(); Journey.fit(); };
+  if (linkFrom && linkTo){ if (!tracking){ setTimeout(showPath, 350); setTimeout(showPath, 1500); } }
   else $('fromHint').textContent = 'Couldn\'t find ' + (!linkFrom ? linkQ.get('from') : linkQ.get('to')) + ' on the map. Type the station instead.';
 }
 
@@ -2408,12 +2439,12 @@ function focusTrain(n, msgEl, onFail){
     requestAnimationFrame(() => { centerInVisibleGap(); const tt = Y.trains.get(n) || t; if (tt.wx != null) Y.flyTo(Y.uToK(48), tt.wx, tt.wy, 900); }); };
   const t = Y.trains.get(n);
   if (t && t.route && t.state !== 'unmatched'){ go(t); return; }
-  let m = msgEl(); if (m) m.textContent = 'Getting live position from RailRadar…';
+  let m = msgEl(); if (m) m.textContent = 'Getting live position…';
   Live.track(n); let tries = 0;
   const poll = setInterval(() => { const tt = Y.trains.get(n), lt = Live.trains.get(n);
     if (tt && tt.route && tt.state !== 'unmatched'){ clearInterval(poll); go(tt); }
     else if (++tries > 12 || (lt && lt.err)){ clearInterval(poll); const why = lt && lt.err ? lt.err : 'No live position yet';
-      if (onFail) onFail(why); else { m = msgEl(); if (m) m.innerHTML = `<span class="err">${esc(why)}.</span> It's being watched and will appear on the map when RailRadar reports it (🚆 panel).`; } } }, 700);
+      if (onFail) onFail(why); else { m = msgEl(); if (m) m.innerHTML = `<span class="err">${esc(why)}.</span> It's being watched and will appear on the map once its live position is reported (🚆 panel).`; } } }, 700);
 }
 
 /* Opened from the app's timetable ("Track Train"): ?track_at=<code|name>&track_to=<code|name>&track_dep=HH:MM.
@@ -2426,11 +2457,12 @@ async function trackFromTimetable(atQ, toQ, depQ, numQ){
   Y.flyTo(Y.uToK(48), st.x, st.y, 700);
   const title = `🚆 ${isFinite(hh) ? depQ + ' ' : ''}to ${esc(toName)}`;
   const show = html => Sheet.open('findtrain', title, `<p class="note">From <b>${esc(st.name)}</b></p><div data-msg="find">${html}</div>`, null, false);
-  show('Looking for this train on RailRadar…');
+  show('Looking for this train…');
   const msg = () => $('sheetBody').querySelector('[data-msg="find"]');
-  const fail = why => { const m = msg(); if (m) m.innerHTML = `<p class="err">${why}</p><p class="note">The map shows trains only when a passenger on board shares GPS with RailRadar. We've centred the map on ${esc(st.name)}; tap 🚆 to see trains reporting nearby.</p>`; };
+  const fail = why => { const m = msg(); if (m) m.innerHTML = `<p class="err">${why}</p><p class="note">The map shows trains only when a passenger on board shares live GPS. We've centred the map on ${esc(st.name)}; tap 🚆 to see trains reporting nearby.</p>`; };
   const known = String(numQ || '').trim();
   if (known){                                                    // the app's live board already knows the train number
+    Y.setFocus(known);                                           // only this train stays bright while we locate it
     const m = msg(); if (m) m.innerHTML = `Train <b>${esc(known)}</b> · getting its live position…`;
     focusTrain(known, msg, why => fail(`Train ${esc(known)}: ${esc(why)}.`)); return;
   }
@@ -2440,7 +2472,7 @@ async function trackFromTimetable(atQ, toQ, depQ, numQ){
   const codes = new Set(); for (const l of st.lines){ const c = Y.rrCode(at, l); if (c) codes.add(c); }
   let best = null;
   for (const code of codes){
-    let d; try{ d = await RR.get(`/v1/stations/${encodeURIComponent(code)}/live?hours=2`, {ttl:30e3, force:true}); }   /* user tapped: skip the background budget */catch(e){ fail(`Couldn't reach RailRadar (${esc(e.message)}).`); return; }
+    let d; try{ d = await RR.get(`/v1/stations/${encodeURIComponent(code)}/live?hours=2`, {ttl:30e3, force:true}); }   /* user tapped: skip the background budget */catch(e){ fail(`Couldn't reach live train data (${esc(e.message)}).`); return; }
     for (const e of d.trains || []){
       const ty = (e.train && e.train.type) || ''; if (!/EMU|Suburban|Local/i.test(ty)) continue;
       if (Y.RR_CODE_TO_ID[e.train.destination] !== to) continue;
@@ -2450,8 +2482,9 @@ async function trackFromTimetable(atQ, toQ, depQ, numQ){
       if (!best || diff < best.diff) best = {num:e.train.number, name:e.train.name, diff};
     }
   }
-  if (!best || best.diff > 10){ fail(`RailRadar doesn't list a train to ${esc(toName)} near ${esc(depQ)} at ${esc(st.name)} right now.`); return; }
-  const m = msg(); if (m) m.innerHTML = `Found <b>${esc(best.num)}</b>${best.name ? ' · ' + esc(best.name) : ''}${best.diff >= 3 ? ` <small>(closest RailRadar match, ${Math.round(best.diff)} min from the timetable time)</small>` : ''}. Getting its live position…`;
+  if (!best || best.diff > 10){ fail(`No train to ${esc(toName)} is listed near ${esc(depQ)} at ${esc(st.name)} right now.`); return; }
+  const m = msg(); if (m) m.innerHTML = `Found <b>${esc(best.num)}</b>${best.name ? ' · ' + esc(best.name) : ''}${best.diff >= 3 ? ` <small>(closest match, ${Math.round(best.diff)} min from the timetable time)</small>` : ''}. Getting its live position…`;
+  Y.setFocus(best.num);
   focusTrain(best.num, msg, why => fail(`Train ${esc(best.num)}: ${esc(why)}.`));
 }
 if (linkQ.get('track_at')) setTimeout(() => trackFromTimetable(linkQ.get('track_at'), linkQ.get('track_to'), linkQ.get('track_dep'), linkQ.get('track')), 300);

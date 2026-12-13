@@ -127,19 +127,21 @@ fun MainScreen() {
                     onNavigateToTrack = { n, p -> navigateToTrack(n, p) },
                     onViewAll         = navigateToTrackList,
                     onNavigateToLocal = { selectedTab = YatrainTab.LOCAL },
-                    onSeeRouteOnMap   = { from, to, plan ->
-                        localMapLink = mapOf("from" to from, "to" to to) + (if (plan) mapOf("plan" to "1") else emptyMap())
+                    onSeeRouteOnMap   = { link ->
+                        localMapLink = link + ("n" to System.nanoTime().toString())   // every tap is a fresh map load
                         selectedTab = YatrainTab.LOCAL
                     },
                     onTrackTrainOnMap = { at, to, dep, num, userDest ->
-                        localMapLink = mapOf("track_at" to at, "track_to" to to, "track_dep" to dep, "from" to at) +
-                                       (num?.let { mapOf("track" to it) } ?: emptyMap()) +
-                                       (userDest?.let { mapOf("to" to it) } ?: emptyMap())
+                        // Track Live: the train's path from the boarding station (to your destination, else its terminus)
+                        // is drawn and only this train stays bright on the map.
+                        localMapLink = mapOf("track_at" to at, "track_to" to to, "track_dep" to dep, "from" to at,
+                                             "to" to (userDest ?: to), "n" to System.nanoTime().toString()) +
+                                       (num?.let { mapOf("track" to it) } ?: emptyMap())
                         selectedTab = YatrainTab.LOCAL
                     }
                 )
                 YatrainTab.TRACK   -> TrackScreen(viewModel = trackViewModel)
-                YatrainTab.LOCAL   -> LocalMapScreen(linkParams = localMapLink)
+                YatrainTab.LOCAL   -> key(localMapLink) { LocalMapScreen(linkParams = localMapLink) }
                 YatrainTab.SLEEP   -> AlertsScreen(
                     onTrackTrain = { number -> navigateToTrack(number, null) },
                     onSearchPnr  = { pnr -> navigateToSearchWithPnr(pnr) }
@@ -153,7 +155,7 @@ fun MainScreen() {
         // Floating capsule tab bar
         YatrainTabBar(
             selectedTab   = selectedTab,
-            onTabSelected = { selectedTab = it },
+            onTabSelected = { if (it == YatrainTab.LOCAL) localMapLink = null; selectedTab = it },   // plain map: no stale journey
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

@@ -34,7 +34,7 @@ object RailRadarBoard {
     suspend fun fetch(appStationCode: String, line: MlLine, nowMs: Long = System.currentTimeMillis()): List<MlDeparture> =
         withContext(Dispatchers.IO) {
             val codes = RailRadarCodes.forAppStation[appStationCode]
-                ?: throw BoardException("This station isn't on RailRadar's map")
+                ?: throw BoardException("Live departures aren't available for this station")
             val out = mutableListOf<MlDeparture>()
             var lastError: String? = null
             for (code in codes) {
@@ -45,11 +45,54 @@ object RailRadarBoard {
             out.distinctBy { it.trainNumber }.sortedBy { it.expectedAtMs ?: Long.MAX_VALUE }
         }
 
+    /**
+     * Timetabled local trains that stop at a FROM code and then a TO code
+     * (GET /v1/trains/between/{from}/{to}). Unlike the IRCTC listing this is boarding-station exact, so
+     * Dadar → Karjat returns the Dadar-boarding Karjat locals rather than Kalyan shuttles. Every code
+     * combination is queried (Dadar is DR on Central and DDR on Western). Empty if RailRadar has nothing.
+     */
+    suspend fun between(fromCodes: List<String>, toCodes: List<String>): List<com.yatrain.app.models.BetweenTrain> =
+        withContext(Dispatchers.IO) {
+            val days = mapOf("mon" to "M", "tue" to "T", "wed" to "W", "thu" to "Th", "fri" to "F", "sat" to "Sa", "sun" to "Su")
+            val out = mutableListOf<com.yatrain.app.models.BetweenTrain>()
+            for (f in fromCodes.distinct()) for (t in toCodes.distinct()) {
+                if (f == t) continue
+                val body = runCatching { get("/v1/trains/between/$f/$t") }.getOrNull() ?: continue
+                val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: continue
+                val trains = root.obj("data")?.get("trains")?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+                for (el in trains) {
+                    val e = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                    val train = e.obj("train") ?: continue
+                    val from = e.obj("from") ?: continue; val to = e.obj("to") ?: continue
+                    val number = train.str("number") ?: continue
+                    val name = train.str("name").orEmpty()
+                    val type = train.str("type").orEmpty()
+                    if (!LOCAL_TYPE.containsMatchIn(type) && !LOCAL_TYPE.containsMatchIn(name)) continue
+                    val dep = from.str("departure") ?: continue
+                    val arr = to.str("arrival").orEmpty()
+                    val runDays = train.get("runDays")?.takeIf { it.isJsonArray }?.asJsonArray
+                        ?.mapNotNull { d -> d.takeIf { it.isJsonPrimitive }?.asString?.lowercase()?.let(days::get) }.orEmpty()
+                    // "Mumbai CSMT - Karjat Local" → "Karjat"
+                    val terminus = name.substringAfterLast(" - ", "").replace(Regex("\\s+(AC\\s+)?(Fast\\s+|Slow\\s+)?Local$", RegexOption.IGNORE_CASE), "").trim()
+                    out += com.yatrain.app.models.BetweenTrain(
+                        number = number, name = name,
+                        source = from.str("name").orEmpty(), sourceCode = from.str("code") ?: f,
+                        destination = to.str("name").orEmpty(), destinationCode = to.str("code") ?: t,
+                        departureTime = dep.take(5), arrivalTime = arr.take(5),
+                        duration = e.int("duration")?.toString().orEmpty(),
+                        runsOn = runDays,
+                        terminus = terminus.ifBlank { to.str("name").orEmpty() }
+                    )
+                }
+            }
+            out.distinctBy { it.number + it.departureTime }
+        }
+
     /** Parses a live-board response body. Public for unit tests. */
     fun parse(body: String, line: MlLine, nowMs: Long): List<MlDeparture> {
         val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
-            ?: throw BoardException("RailRadar sent an unreadable reply")
-        if (root.bool("success") == false) throw BoardException("RailRadar error: ${root.obj("error")?.str("code") ?: "unknown"}")
+            ?: throw BoardException("Live departures couldn't be read — try again")
+        if (root.bool("success") == false) throw BoardException("Live departures are unavailable right now")
         val trains = root.obj("data")?.get("trains")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         val list = mutableListOf<MlDeparture>()
         for (el in trains) {
@@ -100,19 +143,19 @@ object RailRadarBoard {
 
     private fun get(path: String): String {
         val c = try { URL(BASE + path).openConnection() as HttpURLConnection }
-                catch (e: Exception) { throw BoardException("Can't reach RailRadar") }
+                catch (e: Exception) { throw BoardException("Can't load live departures — check your connection") }
         try {
             c.connectTimeout = 15_000; c.readTimeout = 20_000
             c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
             c.setRequestProperty("Accept", "application/json")
-            val status = try { c.responseCode } catch (e: Exception) { throw BoardException("Can't reach RailRadar — check your connection") }
+            val status = try { c.responseCode } catch (e: Exception) { throw BoardException("Can't load live departures — check your connection") }
             val body = (if (status < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
             when (status) {
                 in 200..299 -> return body
-                401 -> throw BoardException("RailRadar rejected the app's key (401)")
-                403 -> throw BoardException("RailRadar plan inactive or key revoked (403)")
-                429 -> throw BoardException("RailRadar rate limit reached — try again in a minute")
-                else -> throw BoardException("RailRadar error (HTTP $status)")
+                401 -> throw BoardException("Live departures are unavailable right now")
+                403 -> throw BoardException("Live departures are unavailable right now")
+                429 -> throw BoardException("Too many requests — try again in a minute")
+                else -> throw BoardException("Live departures are unavailable right now")
             }
         } finally { c.disconnect() }
     }

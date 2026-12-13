@@ -101,7 +101,7 @@ fun SearchScreen(
     onNavigateToTrack: (String, PNRStatus?) -> Unit = { _, _ -> },
     onViewAll: () -> Unit = {},
     onNavigateToLocal: () -> Unit = {},
-    onSeeRouteOnMap: (from: String, to: String, plan: Boolean) -> Unit = { _, _, _ -> },
+    onSeeRouteOnMap: (link: Map<String, String>) -> Unit = { },
     onTrackTrainOnMap: (at: String, to: String, dep: String, trainNumber: String?, userDest: String?) -> Unit = { _, _, _, _, _ -> }
 ) {
     val query              by viewModel.query.collectAsStateWithLifecycle()
@@ -710,7 +710,7 @@ fun SearchScreen(
                 route      = syntheticRoute,
                 nowMins    = currentDayMinutes(),
                 onDismiss  = { mlViewModel.clearSelectedDeparture() },
-                onSeeOnMap = trackSel
+                onSeeOnMap = { r -> onSeeRouteOnMap(r.mapLink()) }   // the journey path, with this train highlighted
             )
         } else {
             // Destination or travel time unknown offline: the plain train sheet still works.
@@ -729,14 +729,11 @@ fun SearchScreen(
             allRouteOptions = mlRouteOptions,
             nowMins         = currentDayMinutes(),
             onDismiss = { mlViewModel.clearSelectedRoute() },
-            onSeeOnMap = {
-                val r = selRoute    // captured: onDismiss() clears the selection before this runs
-                // "CODE|Name": the map matches by station code first, then by name
-                onSeeRouteOnMap("${r.from.code}|${r.from.name}", "${r.to.code}|${r.to.name}", false)
-            },
+            // The route option on screen when tapped (passed in), drawn exactly: same changes, its train highlighted.
+            onSeeOnMap = { r -> onSeeRouteOnMap(r.mapLink()) },
             onPlanJourney = {
                 val r = selRoute    // captured: onDismiss() clears the selection before this runs
-                onSeeRouteOnMap("${r.from.code}|${r.from.name}", "${r.to.code}|${r.to.name}", true)
+                onSeeRouteOnMap(r.mapLink() + ("plan" to "1"))
             }
         )
     }
@@ -1597,22 +1594,24 @@ private fun MumbaiLocalDepartureSection(
                     val depMins = ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0)
                     // Travel time: the train's own timetable, else the offline pattern; if neither is
                     // known, open the best journey option rather than show arrival == departure.
+                    // A Central train from "Dadar (WR)" boards at Dadar (CR): use the entries on the train's line.
+                    val (bFrom, bTo) = mlDirectPair(fromStation, toStation)
                     val dur = row.durationMin
-                        ?: travelTimeBetween(fromStation.code, toStation.code, fromStation.line)
+                        ?: travelTimeBetween(bFrom.code, bTo.code, bFrom.line)
                         ?: run { routeOptions.firstOrNull()?.let { onSelectRoute(it) }; return@openRow }
                     val leg = MlRouteLeg(
-                        fromCode = fromStation.code, fromName = fromStation.name,
-                        toCode   = toStation.code,   toName   = toStation.name,
-                        line     = fromStation.line,
+                        fromCode = bFrom.code, fromName = bFrom.name,
+                        toCode   = bTo.code,   toName   = bTo.name,
+                        line     = bFrom.line,
                         departureMins = depMins, arrivalMins = depMins + dur,
-                        platform = row.platform.filter { it.isDigit() }.toIntOrNull() ?: 0,
+                        platform = Regex("\\d+").find(row.platform)?.value?.toIntOrNull() ?: 0,
                         isFast   = when (row.speed) { BwSpeed.FAST -> true; BwSpeed.SLOW -> false; else -> null },
                         trainNumber  = row.number,
                         delayMinutes = row.delay,
                         terminus     = row.terminus.takeIf { it.isNotBlank() }
                     )
                     onSelectRoute(MlRouteOption(
-                        from = fromStation, to = toStation,
+                        from = bFrom, to = bTo,
                         segments = listOf(MlRouteSegment.Train(leg)),
                         totalMins = dur, firstDepartureMins = depMins
                     ))

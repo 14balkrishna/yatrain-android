@@ -311,9 +311,13 @@ class MumbaiLocalViewModel : ViewModel() {
             _betweenLoading.value = true
             val fc = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code]?.firstOrNull() ?: from.code
             val tc = com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code]?.firstOrNull() ?: to.code
-            val listD = async { api.getBetweenTrains(fc, tc).getOrNull().orEmpty() }
+            val rrFrom = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] ?: listOf(from.code)
+            val rrTo   = com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code] ?: listOf(to.code)
+            // RailRadar's between-stations timetable is boarding-station exact; IRCTC only as a fallback.
+            val rrD   = async { runCatching { RailRadarBoard.between(rrFrom, rrTo) }.getOrDefault(emptyList()) }
             val liveD = async { runCatching { RailRadarBoard.fetch(from.code, from.line) }.getOrDefault(emptyList()) }
-            val trains = listD.await(); val board = liveD.await()
+            val trains = rrD.await().ifEmpty { api.getBetweenTrains(fc, tc).getOrNull().orEmpty() }
+            val board = liveD.await()
             val liveBy = board.filter { it.trainNumber != null }.associateBy { it.trainNumber!! }
             val base = _pickedTime.value ?: System.currentTimeMillis()
             val start = minsOf(base)

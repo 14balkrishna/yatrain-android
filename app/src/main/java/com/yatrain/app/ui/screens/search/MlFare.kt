@@ -30,7 +30,7 @@ data class MlFareResult(
 
 val cidcoStationCodes: Set<String> = setOf(
     "VSHI","SNPD","JNR","KPKH","GHSL","RBLE","AIRLI",
-    "BLPR","KHCL","TLPC","MSRV","KDSH","PNVL"
+    "BLPR","KHAG","MSRV","KDSH","PNVL"
 )
 
 fun isCidcoJourney(from: MlStation, to: MlStation): Boolean =
@@ -98,8 +98,26 @@ private val harbourOrder = listOf(
     "CSMTH","MBJH","DKRD","REAY","CTGN","SWR","WDR","GTBN","CHBT","TLNR",
     "KLRH","VYVR","GHKH","VKRH","KNJH","BHDH","NHURH","MLNDH",
     "VSHI","SNPD","JNR","KPKH","GHSL","RBLE","AIRLI",
-    "BLPR","KHCL","TLPC","MSRV","KDSH","PNVL"
+    "BLPR","KHAG","MSRV","KDSH","PNVL"
 )
+
+private val karjatOrder = centralOrder + listOf("VLDI","ULNR","ABH","BUD","VGI","SHLU","NRL","BVS","KJT")
+private val kasaraOrder = centralOrder + listOf("SHAD","ABY","TLA","KDV","VSD","ASO","ATG","THS","KE","OMB","KSRA")
+// Harbour main line CSMT → Panvel (via Kurla, Chembur, Vashi)
+private val harbourMainOrder = listOf(
+    "CSMTH","MBJH","DKRD","REAY","CTGN","SWR","WDR","GTBN","CHBT","KLRH","TLNR",
+    "CMBR","GV","MNKD","VSHI","SNPD","JNR","NERL","SWDV","BLPR","KHAG","MSRV","KDSH","PNVL"
+)
+
+/** The first station order on [line] (branches included) that contains both codes. */
+private fun orderFor(fromCode: String, toCode: String, line: MlLine): List<String> {
+    val orders = when (line) {
+        MlLine.WESTERN -> listOf(westernOrder)
+        MlLine.CENTRAL -> listOf(centralOrder, karjatOrder, kasaraOrder)
+        MlLine.HARBOUR -> listOf(harbourMainOrder, harbourOrder)
+    }
+    return orders.firstOrNull { o -> o.any { it.equals(fromCode, true) } && o.any { it.equals(toCode, true) } } ?: orders.first()
+}
 
 private fun stationByCode(code: String): MlStation? =
     mumbaiLocalStations.firstOrNull { it.code.equals(code, ignoreCase = true) }
@@ -118,12 +136,46 @@ private fun sumAlongLine(order: List<String>, fromCode: String, toCode: String):
     return dist
 }
 
-fun railDistanceKm(from: MlStation, to: MlStation): Double {
-    val order = when (from.line) {
-        MlLine.WESTERN -> westernOrder
-        MlLine.CENTRAL -> centralOrder
-        MlLine.HARBOUR -> harbourOrder
+// Rail distance over the Mumbai local network (same station coordinates and routes as the map and
+// the iOS app): shortest path along the tracks, summed station to station.
+private val netAdj: Map<String, List<Pair<String, Double>>> by lazy {
+    val net = com.yatrain.app.services.local.MumbaiLocalNetwork
+    val m = mutableMapOf<String, MutableList<Pair<String, Double>>>()
+    for (run in net.routes) for (i in 0 until run.stops.size - 1) {
+        val a = net.station(run.stops[i]) ?: continue; val b = net.station(run.stops[i + 1]) ?: continue
+        val km = a.km(b.lat, b.lng)
+        m.getOrPut(a.id) { mutableListOf() }.add(b.id to km)
+        m.getOrPut(b.id) { mutableListOf() }.add(a.id to km)
     }
+    m
+}
+
+private fun netIdFor(code: String): String? {
+    val net = com.yatrain.app.services.local.MumbaiLocalNetwork
+    com.yatrain.app.services.local.RailRadarCodes.forAppStation[code.uppercase()].orEmpty().forEach { c ->
+        net.stations.firstOrNull { c in it.codes.values }?.let { return it.id }
+    }
+    return net.find(mlStationName(code).substringBefore(" (").trim())?.id
+}
+
+/** Track km between two app station codes, or null if either isn't on the network. */
+fun networkKm(fromCode: String, toCode: String): Double? {
+    val a = netIdFor(fromCode) ?: return null; val b = netIdFor(toCode) ?: return null
+    if (a == b) return 0.0
+    val dist = mutableMapOf(a to 0.0); val open = java.util.PriorityQueue<Pair<Double, String>>(compareBy { it.first })
+    open.add(0.0 to a)
+    while (open.isNotEmpty()) {
+        val (d, u) = open.poll()
+        if (u == b) return d
+        if (d > (dist[u] ?: Double.MAX_VALUE)) continue
+        for ((v, w) in netAdj[u].orEmpty()) if (d + w < (dist[v] ?: Double.MAX_VALUE)) { dist[v] = d + w; open.add(d + w to v) }
+    }
+    return null
+}
+
+fun railDistanceKm(from: MlStation, to: MlStation): Double {
+    networkKm(from.code, to.code)?.takeIf { it > 0.0 }?.let { return it }
+    val order = orderFor(from.code, to.code, from.line)
     // Same line: sum inter-station haversine for accuracy
     if (from.line == to.line) {
         sumAlongLine(order, from.code, to.code)?.let { return it }
@@ -162,11 +214,7 @@ fun MlRouteOption.fare(): MlFareResult? =
 
 /** Returns all station names between two codes on a line, including origin and destination. */
 fun stationsBetween(fromCode: String, toCode: String, line: MlLine): List<String> {
-    val order = when (line) {
-        MlLine.WESTERN -> westernOrder
-        MlLine.CENTRAL -> centralOrder
-        MlLine.HARBOUR -> harbourOrder
-    }
+    val order = orderFor(fromCode, toCode, line)
     val fi = order.indexOfFirst { it.equals(fromCode, ignoreCase = true) }
     val ti = order.indexOfFirst { it.equals(toCode,   ignoreCase = true) }
     if (fi < 0 || ti < 0) return emptyList()
@@ -176,11 +224,7 @@ fun stationsBetween(fromCode: String, toCode: String, line: MlLine): List<String
 
 /** Counts intermediate stops between two stations on a line (excludes origin and destination). */
 fun stopsBetween(fromCode: String, toCode: String, line: MlLine): Int {
-    val order = when (line) {
-        MlLine.WESTERN -> westernOrder
-        MlLine.CENTRAL -> centralOrder
-        MlLine.HARBOUR -> harbourOrder
-    }
+    val order = orderFor(fromCode, toCode, line)
     val fi = order.indexOfFirst { it.equals(fromCode, ignoreCase = true) }
     val ti = order.indexOfFirst { it.equals(toCode,   ignoreCase = true) }
     if (fi < 0 || ti < 0) return 0
@@ -189,11 +233,7 @@ fun stopsBetween(fromCode: String, toCode: String, line: MlLine): Int {
 
 /** Returns the display name of the terminus in the direction of travel. */
 fun terminusName(fromCode: String, toCode: String, line: MlLine): String {
-    val order = when (line) {
-        MlLine.WESTERN -> westernOrder
-        MlLine.CENTRAL -> centralOrder
-        MlLine.HARBOUR -> harbourOrder
-    }
+    val order = orderFor(fromCode, toCode, line)
     val fi = order.indexOfFirst { it.equals(fromCode, ignoreCase = true) }
     val ti = order.indexOfFirst { it.equals(toCode,   ignoreCase = true) }
     if (fi < 0 || ti < 0) return mlStationName(toCode)

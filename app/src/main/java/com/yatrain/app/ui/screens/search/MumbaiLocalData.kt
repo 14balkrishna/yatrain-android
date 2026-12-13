@@ -176,8 +176,7 @@ val mumbaiLocalStations: List<MlStation> = listOf(
     MlStation("RBLE",  "Rabale",          MlLine.HARBOUR, 19.1266, 72.9985),
     MlStation("AIRLI", "Airoli",          MlLine.HARBOUR, 19.1512, 72.9981),
     MlStation("BLPR",  "Belapur",         MlLine.HARBOUR, 19.0186, 73.0417),
-    MlStation("KHCL",  "Khanda Colony",   MlLine.HARBOUR, 18.9992, 73.0566),
-    MlStation("TLPC",  "Taloja Panch",    MlLine.HARBOUR, 18.9719, 73.0750),
+    MlStation("KHAG",  "Kharghar",        MlLine.HARBOUR, 19.0262, 73.0597),
     MlStation("MSRV",  "Mansarovar",      MlLine.HARBOUR, 18.9558, 73.0966),
     MlStation("KDSH",  "Khandeshwar",     MlLine.HARBOUR, 18.9680, 73.1073),
     MlStation("PNVL",  "Panvel",          MlLine.HARBOUR, 18.9896, 73.1153),
@@ -269,8 +268,8 @@ private val harbourViaChumbrSouth = listOf(
     MlServiceStop("TLNR", 24),  MlServiceStop("CMBR", 27),  MlServiceStop("GV",   30),
     MlServiceStop("MNKD", 33),  MlServiceStop("VSHI", 44),  MlServiceStop("SNPD", 47),
     MlServiceStop("JNR",  50),  MlServiceStop("NERL", 53),  MlServiceStop("SWDV", 56),
-    MlServiceStop("BLPR", 60),  MlServiceStop("KHCL", 64),  MlServiceStop("TLPC", 68),
-    MlServiceStop("MSRV", 72),  MlServiceStop("KDSH", 75),  MlServiceStop("PNVL", 78)
+    MlServiceStop("BLPR", 60),  MlServiceStop("KHAG", 64),
+    MlServiceStop("MSRV", 70),  MlServiceStop("KDSH", 74),  MlServiceStop("PNVL", 78)
 )
 private val harbourViaChumbrNorth = harbourViaChumbrSouth.map { stop ->
     MlServiceStop(stop.code, harbourViaChumbrSouth.last().minsFromOrigin - stop.minsFromOrigin)
@@ -285,8 +284,8 @@ private val harbourSouth = listOf(
     MlServiceStop("BHDH", 41), MlServiceStop("NHURH", 44), MlServiceStop("MLNDH", 47),
     MlServiceStop("VSHI", 56), MlServiceStop("SNPD", 59), MlServiceStop("JNR", 62),
     MlServiceStop("KPKH", 65), MlServiceStop("GHSL", 68), MlServiceStop("RBLE", 71),
-    MlServiceStop("AIRLI", 74), MlServiceStop("BLPR", 80), MlServiceStop("KHCL", 84),
-    MlServiceStop("TLPC", 88), MlServiceStop("MSRV", 92), MlServiceStop("KDSH", 95),
+    MlServiceStop("AIRLI", 74), MlServiceStop("BLPR", 80), MlServiceStop("KHAG", 84),
+    MlServiceStop("MSRV", 90), MlServiceStop("KDSH", 94),
     MlServiceStop("PNVL", 98)
 )
 private val harbourNorth = harbourSouth.map { stop ->
@@ -412,6 +411,43 @@ fun generateDepartures(
     }
 
     return upcoming.sortedBy { it.departureMins }.take(maxResults)
+}
+
+/**
+ * The same physical station on every line: Dadar (WR) / Dadar (CR), Kurla Central / Harbour, CSMT … —
+ * entries that share a RailRadar code or a name. [st] itself comes first.
+ */
+fun mlTwins(st: MlStation): List<MlStation> {
+    val codes = com.yatrain.app.services.local.RailRadarCodes.forAppStation[st.code].orEmpty().toSet()
+    val base = st.name.substringBefore(" (").trim()
+    return listOf(st) + mumbaiLocalStations.filter { o ->
+        o.code != st.code && (o.name.substringBefore(" (").trim().equals(base, ignoreCase = true) ||
+            com.yatrain.app.services.local.RailRadarCodes.forAppStation[o.code].orEmpty().any { it in codes })
+    }
+}
+
+/** Boarding/alighting entries on one shared line for a direct train ([from]/[to] if they already are). */
+fun mlDirectPair(from: MlStation, to: MlStation): Pair<MlStation, MlStation> {
+    for (f in mlTwins(from)) for (t in mlTwins(to))
+        if (f.line == t.line && travelTimeBetween(f.code, t.code, f.line) != null) return f to t
+    return from to to
+}
+
+/** "RRCODE|APPCODE|Name": the map resolves the first part it knows. */
+fun mlMapRef(code: String, name: String): String =
+    (com.yatrain.app.services.local.RailRadarCodes.forAppStation[code].orEmpty().take(1) + code + name).joinToString("|")
+
+/** Map link for this exact journey: ends, the stations where it changes (empty = direct) and its first train. */
+fun MlRouteOption.mapLink(): Map<String, String> {
+    val legs = legs
+    val first = legs.firstOrNull(); val last = legs.lastOrNull()
+    val out = mutableMapOf(
+        "from" to mlMapRef(first?.fromCode ?: from.code, first?.fromName ?: from.name),
+        "to"   to mlMapRef(last?.toCode ?: to.code, last?.toName ?: to.name),
+        "via"  to legs.drop(1).joinToString(",") { mlMapRef(it.fromCode, it.fromName) }
+    )
+    first?.trainNumber?.let { out["train"] = it }
+    return out
 }
 
 /** Looks up a display name for an ML station code. */

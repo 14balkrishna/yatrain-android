@@ -101,7 +101,7 @@ fun MlRouteDetailSheet(
     allRouteOptions:  List<MlRouteOption> = emptyList(),
     nowMins:          Int,
     onDismiss:        () -> Unit,
-    onSeeOnMap:       () -> Unit = {},
+    onSeeOnMap:       (MlRouteOption) -> Unit = {},
     onPlanJourney:    () -> Unit = {}
 ) {
     val s       = LocalStrings.current
@@ -126,7 +126,7 @@ fun MlRouteDetailSheet(
     val fareResult  = remember(currentRoute.from.code, currentRoute.to.code, totalDistKm) {
         calculateMlFareByDistance(currentRoute.from, currentRoute.to, totalDistKm)
     }
-    val openMap = { onDismiss(); onSeeOnMap() }
+    val openMap = { val r = currentRoute; onDismiss(); onSeeOnMap(r) }   // the option shown now, not the one first tapped
 
     BackHandler(onBack = onDismiss)
     Box(modifier = Modifier.fillMaxSize().background(RdBg)) {
@@ -197,7 +197,7 @@ private fun JourneySummaryCard(route: MlRouteOption, distKm: Double, lang: Strin
     val legs      = route.legs
     val estimated = legs.any { it.trainNumber == null }
     val lastLeg   = legs.lastOrNull()
-    val arrival   = lastLeg?.let { (if (estimated) "~" else "") + minsTo12h((it.arrivalMins + (it.delayMinutes ?: 0)) % 1440) } ?: "--"
+    val arrival   = lastLeg?.let { (if (estimated) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(it.arrivalMins + (it.delayMinutes ?: 0), lang) } ?: "--"
     val duration  = route.totalMins + (lastLeg?.delayMinutes ?: 0)
     val hops      = legs.sumOf { legStations(it).size - 1 }
     val via       = route.interchanges().joinToString(", ") { StationNameL10n.name(it, lang) }
@@ -217,7 +217,7 @@ private fun JourneySummaryCard(route: MlRouteOption, distKm: Double, lang: Strin
         Text("${StationNameL10n.name(route.from.name, lang, route.from.code)} → ${StationNameL10n.name(route.to.name, lang, route.to.code)}",
             fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White, lineHeight = 28.sp)
         Row(Modifier.fillMaxWidth()) {
-            SummaryStat(tr("ml.r.leaves"), legs.firstOrNull()?.departureStr ?: "--", lang, Modifier.weight(1f))
+            SummaryStat(tr("ml.r.leaves"), legs.firstOrNull()?.let { com.yatrain.app.i18n.AndroidExtraStrings.clock(it.departureMins, lang) } ?: "--", lang, Modifier.weight(1f))
             SummaryStat(tr("ml.r.arrives"), arrival, lang, Modifier.weight(1f))
             SummaryStat(tr("ml.r.travel"), durationText(duration), lang, Modifier.weight(1f))
         }
@@ -227,7 +227,7 @@ private fun JourneySummaryCard(route: MlRouteOption, distKm: Double, lang: Strin
                 LinePill(leg.line, s)
             }
         }
-        Text("$changes · ${stopsText(hops)} · ${"%.1f".format(distKm)} km",
+        Text("$changes · ${stopsText(hops)} · ${"%.1f".format(distKm)} ${com.yatrain.app.i18n.AndroidExtraStrings.t("km", lang)}",
             fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(0.85f))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White)
@@ -349,7 +349,7 @@ private fun LegView(
     // Board
     StationNode(
         name = StationNameL10n.name(leg.fromName, lang, leg.fromCode),
-        time = (if (est) "~" else "") + leg.departureStr,
+        time = (if (est) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(leg.departureMins, lang),
         detail = tr("ml.r.board") + (if (leg.platform > 0) " · " + trf("ml.r.platform", leg.platform.toString()) else ""),
         color = color, big = isFirst, bellSet = false, onBell = null
     )
@@ -388,7 +388,7 @@ private fun LegView(
                 Modifier.then(if (mid.isNotEmpty()) Modifier.clickable { open = !open } else Modifier),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("${stopsText(stations.size - 1)} · ${trf("ml.r.min", leg.travelMins)} · ${"%.1f".format(legDistanceKm(leg.fromCode, leg.toCode, leg.line))} km",
+                Text("${stopsText(stations.size - 1)} · ${trf("ml.r.min", leg.travelMins)} · ${"%.1f".format(legDistanceKm(leg.fromCode, leg.toCode, leg.line))} ${com.yatrain.app.i18n.AndroidExtraStrings.t("km", lang)}",
                     fontSize = 12.sp, color = RdZinc500)
                 if (mid.isNotEmpty()) Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
                     tint = RdZinc400, modifier = Modifier.size(16.dp))
@@ -400,7 +400,7 @@ private fun LegView(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(8.dp).border(2.dp, color, CircleShape))
                             Text(sn(st), fontSize = 12.sp, color = RdZinc700, modifier = Modifier.weight(1f))
-                            Text("~" + minsTo12h(eta % 1440), fontSize = 11.sp, color = RdZinc400)
+                            Text("~" + com.yatrain.app.i18n.AndroidExtraStrings.clock(eta, lang), fontSize = 11.sp, color = RdZinc400)
                             BellIcon(bellAlerts.containsKey(st), 18.dp) { onBellTap(st, eta) }
                         }
                     }
@@ -411,7 +411,7 @@ private fun LegView(
     // Alight
     StationNode(
         name = StationNameL10n.name(leg.toName, lang, leg.toCode),
-        time = (if (est) "~" else "") + minsTo12h(arrMins),
+        time = (if (est) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(arrMins, lang),
         detail = tr(if (isLast) "ml.r.arrive" else "ml.r.get_off"),
         color = color, big = isLast,
         bellSet = bellAlerts.containsKey(leg.toName), onBell = { onBellTap(leg.toName, arrMins) }
@@ -491,7 +491,7 @@ private fun BellAlertPickerSheet(
             }
             Spacer(Modifier.height(10.dp))
             Text(s.arrivalAlert, fontSize = 20.sp, fontWeight = FontWeight.Black, color = AppNavy)
-            Text(stationName, fontSize = 14.sp, color = Color(0xFF6B7280))
+            Text(StationNameL10n.name(stationName, s.langCode), fontSize = 14.sp, color = Color(0xFF6B7280))
             Spacer(Modifier.height(20.dp))
             Text(s.wakeMeBeforeArrival, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9CA3AF))
             Spacer(Modifier.height(10.dp))
@@ -518,7 +518,7 @@ private fun BellAlertPickerSheet(
                     val now   = currentDayMinutes()
                     val delta = ((stationMins - now) % 1440 + 1440) % 1440
                     if (delta > 1440 - 90) {
-                        android.widget.Toast.makeText(context, "This stop has already passed", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, com.yatrain.app.i18n.AndroidExtraStrings.t("stop_passed", s.langCode), android.widget.Toast.LENGTH_SHORT).show()
                         onDismiss()
                     } else {
                         val trigger = maxOf(System.currentTimeMillis() + 5_000L,
@@ -585,7 +585,7 @@ private fun InlineFareSection(
                                 Text(s.mlFareCidcoZone, fontSize = 11.sp, color = Color(0xFF0077B6))
                             }
                         }
-                        Text("~${"%.1f".format(result.distanceKm)} km", fontSize = 13.sp, color = Color(0xFF6B7280))
+                        Text("~${"%.1f".format(result.distanceKm)} ${com.yatrain.app.i18n.AndroidExtraStrings.t("km", s.langCode)}", fontSize = 13.sp, color = Color(0xFF6B7280))
                     }
                 }
             }
@@ -638,7 +638,7 @@ private fun InlineFareSection(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(s.passengers, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
+            Text(tr("ml.r.passengers"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Combined [−|+] pill
                 Box(
@@ -689,13 +689,12 @@ private fun InlineFareSection(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    TotalCell("2nd ${s.mlTotal}", result.second.single * passengers, Modifier.weight(1f))
-                    TotalCell("1st ${s.mlTotal}", result.first.single  * passengers, Modifier.weight(1f))
-                    TotalCell("AC ${s.mlTotal}",  result.ac.single     * passengers, Modifier.weight(1f))
+                    TotalCell(trf("ml.r.total", tr("ml.r.cls_2nd")), result.second.single * passengers, Modifier.weight(1f))
+                    TotalCell(trf("ml.r.total", tr("ml.r.cls_1st")), result.first.single  * passengers, Modifier.weight(1f))
+                    TotalCell(trf("ml.r.total", tr("ml.r.cls_ac")), result.ac.single     * passengers, Modifier.weight(1f))
                 }
-                val paxWord = if (passengers == 1) "passenger" else "passengers"
                 Text(
-                    "Total single-journey fare for $passengers $paxWord · one ticket covers all changes",
+                    if (passengers == 1) tr("ml.r.total_note_1") else trf("ml.r.total_note_n", passengers),
                     fontSize   = 10.sp,
                     color      = Color(0xFF9CA3AF),
                     lineHeight = 14.sp
