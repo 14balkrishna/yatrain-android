@@ -356,6 +356,7 @@ private val allServiceTemplates = listOf(
     MlServiceTemplate(MlLine.HARBOUR, harbourViaChumbrSouth, firstDep = 4*60+35, lastDep = 23*60+35, freqMins = 20, platform = 7),
     // Harbour — Panvel → CSMT via Mankhurd/Govandi/Chembur
     MlServiceTemplate(MlLine.HARBOUR, harbourViaChumbrNorth, firstDep = 4*60+5, lastDep = 23*60+5, freqMins = 20, platform = 8),
+
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -417,6 +418,20 @@ fun generateDepartures(
 fun mlStationName(code: String): String =
     mumbaiLocalStations.firstOrNull { it.code.equals(code, ignoreCase = true) }?.name ?: code
 
+/**
+ * Finds the ordered list of station names between two codes by scanning all service templates.
+ * Used for cross-line through-services where the destination is not on the declared line
+ * (e.g. a Borivali→Vashi Trans-Harbour through train classified as a Western departure).
+ * Returns emptyList() if no template covers both stations.
+ */
+fun stationsBetweenFromTemplate(fromCode: String, toCode: String): List<String> =
+    allServiceTemplates.firstNotNullOfOrNull { tmpl ->
+        val fi = tmpl.stops.indexOfFirst { it.code.equals(fromCode, ignoreCase = true) }
+        val ti = tmpl.stops.indexOfFirst { it.code.equals(toCode,   ignoreCase = true) }
+        if (fi < 0 || ti < 0 || fi >= ti) null
+        else tmpl.stops.subList(fi, ti + 1).map { mlStationName(it.code) }
+    } ?: emptyList()
+
 /** Returns the nearest Mumbai Local station to the given GPS coordinates. */
 fun nearestMlStation(lat: Double, lng: Double): MlStation? =
     mumbaiLocalStations.minByOrNull { s ->
@@ -440,6 +455,58 @@ fun currentDayMinutes(): Int {
     return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
 }
 
+/**
+ * The end of the line a train from [fromCode] to [toCode] is heading for ("towards …"), taken from
+ * the longest offline service that runs from → to in that order, preferring [line]. This handles
+ * branches and Trans-Harbour (Ghansoli → Vashi is towards Panvel, not CSMT).
+ */
+fun legTowards(fromCode: String, toCode: String, line: MlLine): String {
+    val runs = allServiceTemplates.filter { t ->
+        val fi = t.stops.indexOfFirst { it.code.equals(fromCode, ignoreCase = true) }
+        val ti = t.stops.indexOfFirst { it.code.equals(toCode,   ignoreCase = true) }
+        fi >= 0 && ti > fi
+    }
+    val best = (runs.filter { it.line == line }.ifEmpty { runs }).maxByOrNull { it.stops.size }
+    return best?.let { mlStationName(it.stops.last().code) } ?: terminusName(fromCode, toCode, line)
+}
+
+/** App station code for a RailRadar / app code, or null when unknown. */
+private fun appCodeFor(code: String): String? =
+    mumbaiLocalStations.firstOrNull { it.code.equals(code, ignoreCase = true) }?.code
+        ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation.entries
+            .firstOrNull { (_, rr) -> rr.any { it.equals(code, ignoreCase = true) } }?.key
+
+/**
+ * Timetable estimate of the station a train has most recently reached, for a train scheduled
+ * to leave [fromCode] at [departureMins] heading to [destCode]. Only service patterns that run
+ * from [fromCode] TOWARDS [destCode] are considered, so the estimate is never on the wrong side.
+ * Returns null when the train hasn't started, has finished its run, or no pattern matches.
+ * This is NOT a live position: the UI must label it as an estimate.
+ */
+fun estimateCurrentStation(fromCode: String, destCode: String, departureMins: Int, nowMins: Int): MlStation? {
+    val from = appCodeFor(fromCode) ?: return null
+    val dest = appCodeFor(destCode) ?: return null
+    var best: Pair<Int, MlServiceTemplate>? = null
+    for (t in allServiceTemplates) {
+        val fi = t.stops.indexOfFirst { it.code.equals(from, ignoreCase = true) }
+        val di = t.stops.indexOfFirst { it.code.equals(dest, ignoreCase = true) }
+        if (fi < 0 || di <= fi) continue                       // must run from → dest, in that direction
+        val originDep = departureMins - t.stops[fi].minsFromOrigin
+        if (originDep < t.firstDep - 3 || originDep > t.lastDep + 3) continue
+        val rem   = ((originDep - t.firstDep) % t.freqMins + t.freqMins) % t.freqMins
+        val score = minOf(rem, t.freqMins - rem)
+        if (best == null || score < best.first) best = score to t
+    }
+    val template  = best?.second ?: return null
+    val fromIdx   = template.stops.indexOfFirst { it.code.equals(from, ignoreCase = true) }
+    val originDep = departureMins - template.stops[fromIdx].minsFromOrigin
+    val elapsed   = ((nowMins - originDep) % 1440 + 1440) % 1440
+    if (elapsed > template.stops.last().minsFromOrigin) return null   // not started yet, or run finished
+    val stopIdx   = template.stops.indexOfLast { it.minsFromOrigin <= elapsed }
+    if (stopIdx < 0) return null
+    return mumbaiLocalStations.firstOrNull { it.code.equals(template.stops[stopIdx].code, ignoreCase = true) }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  Cross-line route engine
 // ─────────────────────────────────────────────────────────────────────────────
@@ -453,7 +520,9 @@ data class MlRouteLeg(
     val platform: Int,
     val isFast: Boolean? = null,
     val trainNumber: String? = null,
-    val delayMinutes: Int? = null
+    val delayMinutes: Int? = null,
+    /** Where this train ends its run (when known), e.g. "Churchgate" for a Borivali→Bandra ride. */
+    val terminus: String? = null
 ) {
     val travelMins: Int  get() = arrivalMins - departureMins
     val departureStr: String get() = minsTo12h(departureMins)
@@ -487,24 +556,37 @@ data class MlRouteOption(
  * Used so tapping a local train in the LED board shows the light route detail sheet.
  */
 fun MlDeparture.toRouteOption(fromStation: MlStation): MlRouteOption? {
-    val toStation = mumbaiLocalStations.firstOrNull { it.code.equals(destinationCode, ignoreCase = true) } ?: return null
-    val travelMins = travelTimeBetween(fromStation.code, destinationCode, line) ?: return null
+    // Try direct app-code match first; fall back to reversing the RailRadar code map.
+    val toStation = mumbaiLocalStations.firstOrNull { it.code.equals(destinationCode, ignoreCase = true) }
+        ?: run {
+            val appCode = com.yatrain.app.services.local.RailRadarCodes.forAppStation.entries
+                .firstOrNull { (_, rrCodes) -> rrCodes.any { it.equals(destinationCode, ignoreCase = true) } }?.key
+                ?: return null
+            mumbaiLocalStations.firstOrNull { it.code.equals(appCode, ignoreCase = true) }
+        }
+        ?: return null
+    // Use resolved app code for travel time; fall back across lines. Unknown → null, so the caller
+    // opens the plain train sheet instead of showing an arrival equal to the departure.
+    val travelMins = travelTimeBetween(fromStation.code, toStation.code, line)
+        ?: travelTimeBetween(fromStation.code, toStation.code, toStation.line)
+        ?: return null
     val leg = MlRouteLeg(
         fromCode     = fromStation.code, fromName = fromStation.name,
-        toCode       = destinationCode,  toName   = destination,
+        toCode       = toStation.code,   toName   = toStation.name,
         line         = line,
         departureMins = departureMins,
         arrivalMins   = departureMins + travelMins,
         platform      = platform,
         isFast        = isFast,
         trainNumber   = trainNumber,
-        delayMinutes  = delayMinutes
+        delayMinutes  = delayMinutes,
+        terminus      = toStation.name
     )
     return MlRouteOption(
-        from              = fromStation,
-        to                = toStation,
-        segments          = listOf(MlRouteSegment.Train(leg)),
-        totalMins         = travelMins,
+        from               = fromStation,
+        to                 = toStation,
+        segments           = listOf(MlRouteSegment.Train(leg)),
+        totalMins          = travelMins,
         firstDepartureMins = departureMins
     )
 }

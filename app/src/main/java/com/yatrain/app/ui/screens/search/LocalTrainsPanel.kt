@@ -42,6 +42,8 @@ import com.yatrain.app.i18n.tr
 import com.yatrain.app.i18n.trf
 import com.yatrain.app.services.favourites.FavouriteTrain
 import com.yatrain.app.services.live.RailRadarLive
+import com.yatrain.app.services.live.TrainPositions
+import com.yatrain.app.i18n.AndroidExtraStrings
 import com.yatrain.app.services.local.MumbaiLocalNetwork
 import com.yatrain.app.ui.screens.favourites.FavouriteHeartButton
 import kotlinx.coroutines.delay
@@ -183,7 +185,7 @@ fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boole
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
             loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-            rows.isEmpty() -> Text(tr("ml.no_trains_route"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+            rows.isEmpty() -> Text(AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
             else -> {
                 Text(trf("bw.count", rows.size), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
                 rows.forEach { r -> RouteCard(r, countdown, from, to, lang, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } }
@@ -215,9 +217,9 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
         }
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Color(0xFFE5E9F2), RoundedCornerShape(16.dp))
-        .animateContentSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        .animateContentSize().clickable(onClick = onOpen).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f).clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column {
                         Text(r.departure.to12Hour(), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
@@ -249,6 +251,7 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
                 }
                 Text("${r.number} · " + trf("bw.towards", StationNameL10n.name(StationNameL10n.display(r.terminus), lang)),
                     fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TrainNowLine(r.number, r.name.ifBlank { "Local ${r.number}" }, if (r.tomorrow) Int.MAX_VALUE else r.minutes)
             }
             FavouriteHeartButton(r.number) {
                 FavouriteTrain(r.number, r.name.ifBlank { "Local ${r.number}" }, r.fromCode, from.name, r.toCode, to.name,
@@ -348,7 +351,16 @@ private fun StationDepartureCard(
     onTrackLive: ((MlDeparture) -> Unit)?
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var stops by remember(d.destinationCode) { mutableStateOf<List<String>?>(null) }
+    var stops    by remember(d.destinationCode) { mutableStateOf<List<String>?>(null) }
+
+    // Timetable-based position — recalculates automatically when nowMins ticks every 30 s
+    // Only for timetable rows: real RailRadar rows have live data and a Track Live button.
+    val currentStation = remember(fromCode, d.destinationCode, d.departureMins, nowMins) {
+        if (d.trainNumber != null) null
+        else estimateCurrentStation(fromCode, d.destinationCode, d.departureMins, nowMins)
+    }
+
+    // Offline stop list (fetched on first expand)
     LaunchedEffect(expanded, d.destinationCode) {
         if (!expanded || stops != null) return@LaunchedEffect
         val na = MumbaiLocalNetwork.find(fromName) ?: MumbaiLocalNetwork.find(fromCode)
@@ -360,6 +372,7 @@ private fun StationDepartureCard(
                 .mapNotNull { MumbaiLocalNetwork.station(it)?.name }
         } else emptyList()
     }
+
     val ahead = d.expectedAtMs?.let { maxOf(0, ((it - System.currentTimeMillis()) / 60_000).toInt()) }
         ?: ((d.departureMins - nowMins + 1440) % 1440).let { if (it > 1440 - 90) 0 else it }
     val sp = when { (d.trainName ?: "").uppercase().contains("SEMI") -> BwSpeed.SEMI; d.isFast == true -> BwSpeed.FAST; d.isFast == false -> BwSpeed.SLOW; else -> BwSpeed.ALL }
@@ -367,11 +380,11 @@ private fun StationDepartureCard(
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)
             .border(1.dp, Color(0xFFE5E9F2), RoundedCornerShape(16.dp))
-            .animateContentSize().padding(14.dp),
+            .animateContentSize().clickable { onTap(d) }.padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header: time + destination + heart
-        Row(verticalAlignment = Alignment.Top, modifier = Modifier.clickable { onTap(d) }) {
+        // ── Header: time + destination + heart ───────────────────────────────
+        Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column {
@@ -405,7 +418,31 @@ private fun StationDepartureCard(
                 }
             }
         }
-        // Show stops toggle + Track Live (when collapsed)
+
+        d.trainNumber?.let { no -> TrainNowLine(no, d.trainName?.takeIf { it.isNotBlank() } ?: "Local $no", ahead) }
+
+        // ── Timetable position estimate (labelled as such) ───────────────────
+        if (currentStation != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Blue.copy(alpha = 0.08f))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.LocationOn, null, tint = Blue, modifier = Modifier.size(15.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(com.yatrain.app.i18n.AndroidExtraStrings.t("est_near", lang)
+                            .replace("%s", StationNameL10n.name(StationNameL10n.display(currentStation.name), lang, currentStation.code)),
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Blue)
+                    Text(com.yatrain.app.i18n.AndroidExtraStrings.t("est_basis", lang), fontSize = 10.sp, color = Zinc500)
+                }
+            }
+        }
+
+        // ── Show stops toggle + compact Track Live button (collapsed) ─────────
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clickable { expanded = !expanded }.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Route, null, tint = Blue, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp))
@@ -422,7 +459,7 @@ private fun StationDepartureCard(
                 }
             }
         }
-        // Expanded stops
+        // ── Expanded: stop list with current-position highlight ──────────────
         if (expanded) {
             val st = stops
             if (st == null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -430,14 +467,32 @@ private fun StationDepartureCard(
                 Text(tr("bw.stops_loading"), fontSize = 12.sp, color = Zinc500)
             } else {
                 st.forEachIndexed { i, n ->
-                    val end = i == 0 || i == st.lastIndex
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (end) Orange else Blue)); Spacer(Modifier.width(10.dp))
-                        Text(StationNameL10n.name(StationNameL10n.display(n), lang), fontSize = 13.sp,
-                            fontWeight = if (end) FontWeight.Bold else FontWeight.Normal, color = Color(0xFF1F2937))
+                    val isEnd     = i == 0 || i == st.lastIndex
+                    val isCurrent = currentStation?.name?.let { n.trim().equals(it.trim(), ignoreCase = true) } == true
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                        if (isCurrent) {
+                            // Radio-button indicator: outer blue ring + white gap + inner blue dot
+                            Box(
+                                Modifier.size(14.dp)
+                                    .border(2.dp, Blue, CircleShape)
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Blue)
+                            )
+                        } else {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == st.lastIndex) Orange else Blue))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            StationNameL10n.name(StationNameL10n.display(n), lang),
+                            fontSize = 13.sp,
+                            fontWeight = if (isEnd || isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isCurrent) Blue else Color(0xFF1F2937)
+                        )
                     }
                 }
             }
+            // Full-width Track Live button when expanded
             if (onTrackLive != null) {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50.dp)).background(Color(0xFF16A34A))
                     .clickable { onTrackLive(d) }.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -448,5 +503,37 @@ private fun StationDepartureCard(
                 }
             }
         }
+    }
+}
+
+
+// ── "<Train> is currently at <Station>" — live position line shared by every train card ──
+
+/**
+ * Live position of train [number] from RailRadar, refreshed every minute while the card is on screen.
+ * Trains leaving more than [maxAheadMins] from now can't be running yet, so they aren't looked up.
+ */
+@Composable
+fun TrainNowLine(number: String, fallbackName: String, minsAway: Int?, maxAheadMins: Int = 150) {
+    val lang = LocalStrings.current.langCode
+    val positions by TrainPositions.positions.collectAsState()
+    val lookUp = minsAway == null || minsAway <= maxAheadMins
+    if (lookUp) LaunchedEffect(number) { while (true) { TrainPositions.refresh(number); delay(60_000) } }
+    val p = positions[number]
+    val name = TrainNameL10n.name((p?.trainName?.takeIf { it.isNotBlank() } ?: fallbackName).trim(), lang)
+    val station = p?.let { StationNameL10n.name(StationNameL10n.display(it.stationName), lang, it.stationCode.ifBlank { null }) }
+    val (text, color) = when {
+        !lookUp -> AndroidExtraStrings.f("not_running_yet", lang, name) to Zinc500
+        p == null -> AndroidExtraStrings.f("locating", lang, name) to Zinc500
+        p.state == TrainPositions.State.UNKNOWN -> AndroidExtraStrings.f("no_live_loc", lang, name) to Zinc500
+        p.state == TrainPositions.State.COMPLETED -> AndroidExtraStrings.f("now_reached", lang, name, station!!) to Zinc600
+        p.state == TrainPositions.State.NOT_STARTED ->
+            (AndroidExtraStrings.f("now_at", lang, name, station!!) + " · " + AndroidExtraStrings.t("yet_to_start", lang)) to Zinc600
+        else -> AndroidExtraStrings.f("now_at", lang, name, station!!) to Color(0xFF15803D)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Filled.MyLocation, null, tint = color, modifier = Modifier.size(13.dp))
+        Text(text, fontSize = 12.sp, fontWeight = if (p?.state == TrainPositions.State.RUNNING) FontWeight.SemiBold else FontWeight.Normal,
+            color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

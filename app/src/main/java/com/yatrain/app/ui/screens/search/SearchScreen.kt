@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.onFocusChanged
@@ -355,9 +356,25 @@ fun SearchScreen(
                     mlToQuery           = mlToQuery,
                     mlFromStation       = mlFromStation,
                     mlToStation         = mlToStation,
-                    onMlFromQueryChange = { mlViewModel.onFromQueryChange(it) },
-                    onMlToQueryChange   = { mlViewModel.onToQueryChange(it) },
-                    onMlSwap            = { mlViewModel.swapStations() },
+                    onMlFromQueryChange     = { mlViewModel.onFromQueryChange(it) },
+                    onMlToQueryChange       = { mlViewModel.onToQueryChange(it) },
+                    onMlSwap                = { mlViewModel.swapStations() },
+                    onMlUseCurrentLocation  = {
+                        keyboardController?.hide(); focusManager.clearFocus()
+                        val hasPerm = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPerm) {
+                            mlViewModel.startLiveTrains()
+                            tryGetMlLocation()
+                        } else {
+                            mlViewModel.startLiveTrains()
+                            mlLocationLauncher.launch(arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            ))
+                        }
+                    },
                     // TICKETS+ tab state
                     ticketsQuery        = query,
                     onTicketsQueryChange = { viewModel.onQueryChange(it) },
@@ -682,25 +699,35 @@ fun SearchScreen(
     }
 
     mlSelectedDeparture?.let { selDep ->
-        val syntheticRoute = mlFromStation?.let { selDep.toRouteOption(it) }
+        val syntheticRoute = remember(selDep, mlFromStation) { mlFromStation?.let { selDep.toRouteOption(it) } }
+        val trackSel = {
+            val at = mlFromStation
+            if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${selDep.destinationCode}|${selDep.destination}", selDep.departureStr, selDep.trainNumber, null)
+            else onNavigateToLocal()
+        }
         if (syntheticRoute != null) {
             MlRouteDetailSheet(
                 route      = syntheticRoute,
                 nowMins    = currentDayMinutes(),
                 onDismiss  = { mlViewModel.clearSelectedDeparture() },
-                onSeeOnMap = {
-                    val at = mlFromStation
-                    if (at != null) onTrackTrainOnMap("${at.code}|${at.name}", "${selDep.destinationCode}|${selDep.destination}", selDep.departureStr, selDep.trainNumber, null)
-                    else onNavigateToLocal()
-                }
+                onSeeOnMap = trackSel
+            )
+        } else {
+            // Destination or travel time unknown offline: the plain train sheet still works.
+            MumbaiLocalDetailSheet(
+                dep          = selDep,
+                fromStation  = mlFromStation,
+                onDismiss    = { mlViewModel.clearSelectedDeparture() },
+                onTrackTrain = trackSel
             )
         }
     }
 
     mlSelectedRoute?.let { selRoute ->
         MlRouteDetailSheet(
-            route    = selRoute,
-            nowMins  = currentDayMinutes(),
+            route           = selRoute,
+            allRouteOptions = mlRouteOptions,
+            nowMins         = currentDayMinutes(),
             onDismiss = { mlViewModel.clearSelectedRoute() },
             onSeeOnMap = {
                 val r = selRoute    // captured: onDismiss() clears the selection before this runs
@@ -787,6 +814,7 @@ fun TabbedSearchCard(
     onMlFromQueryChange: (String) -> Unit = {},
     onMlToQueryChange: (String) -> Unit = {},
     onMlSwap: () -> Unit = {},
+    onMlUseCurrentLocation: () -> Unit = {},
     // TICKETS+ tab
     ticketsQuery: String,
     onTicketsQueryChange: (String) -> Unit,
@@ -872,6 +900,34 @@ fun TabbedSearchCard(
                         hint     = s.mlToStationHint,
                         onChange = onMlToQueryChange,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+                // ── Use current location chip ─────────────────────────────────
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onMlUseCurrentLocation
+                        )
+                        .background(Color(0xFFEEF2FF))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment     = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        tint     = AppNavy,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        "Use current location",
+                        fontSize   = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color      = AppNavy
                     )
                 }
             } else if (homeTab == HomeTab.TRAIN) {
@@ -1230,6 +1286,8 @@ private fun BetweenTrainCard(train: BetweenTrain, onTap: () -> Unit, trailing: @
                         }
                     }
                 }
+                // Row 4: where the train is right now
+                TrainNowLine(train.number, train.name.localTrainName().ifBlank { train.number }, minsAway = null)
             }
             Spacer(Modifier.width(4.dp))
             trailing()   // ♡ replaces the chevron (the whole card still opens the train)
@@ -1532,14 +1590,42 @@ private fun MumbaiLocalDepartureSection(
             if (toStation != null) {
                 val rows by vm.betweenRows.collectAsState()
                 val bwLoading by vm.betweenLoading.collectAsState()
-                val openBest = { _: LocalTrainRow -> routeOptions.firstOrNull()?.let { onSelectRoute(it) }; Unit }
-                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openBest, onTrackLive = onTrackLive)
+                // Build the route option directly from the already-resolved fromStation/toStation so
+                // the RailRadar code stored in row.toCode doesn't cause a lookup miss in toRouteOption.
+                val openRow = openRow@{ row: LocalTrainRow ->
+                    val p = row.departure.replace(".", ":").split(":")
+                    val depMins = ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0)
+                    // Travel time: the train's own timetable, else the offline pattern; if neither is
+                    // known, open the best journey option rather than show arrival == departure.
+                    val dur = row.durationMin
+                        ?: travelTimeBetween(fromStation.code, toStation.code, fromStation.line)
+                        ?: run { routeOptions.firstOrNull()?.let { onSelectRoute(it) }; return@openRow }
+                    val leg = MlRouteLeg(
+                        fromCode = fromStation.code, fromName = fromStation.name,
+                        toCode   = toStation.code,   toName   = toStation.name,
+                        line     = fromStation.line,
+                        departureMins = depMins, arrivalMins = depMins + dur,
+                        platform = row.platform.filter { it.isDigit() }.toIntOrNull() ?: 0,
+                        isFast   = when (row.speed) { BwSpeed.FAST -> true; BwSpeed.SLOW -> false; else -> null },
+                        trainNumber  = row.number,
+                        delayMinutes = row.delay,
+                        terminus     = row.terminus.takeIf { it.isNotBlank() }
+                    )
+                    onSelectRoute(MlRouteOption(
+                        from = fromStation, to = toStation,
+                        segments = listOf(MlRouteSegment.Train(leg)),
+                        totalMins = dur, firstDepartureMins = depMins
+                    ))
+                }
+                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openRow, onTrackLive = onTrackLive)
                 else MlIndicatorBoard(rows.map { it.asDeparture(fromStation.line) }, null, bwLoading, null) { d ->
-                    rows.firstOrNull { it.number == d.trainNumber }?.let(openBest) }
+                    rows.firstOrNull { it.number == d.trainNumber }?.let(openRow) ?: onSelectDeparture(d) }
                 // Journey options with changes + fare (unchanged)
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     routeOptions.forEachIndexed { idx, route -> MlRouteCard(route = route, nowMins = nowMins, isFirst = idx == 0, onClick = { onSelectRoute(route) }) }
-                    MlFareCard(from = fromStation, to = toStation, modifier = Modifier.padding(top = 4.dp))
+                    // Fares are charged on the shortest way actually travelled (changes included).
+                    MlFareCard(from = fromStation, to = toStation, modifier = Modifier.padding(top = 4.dp),
+                        distanceKm = routeOptions.minOfOrNull { it.railKm() })
                 }
             } else if (listMode.value) {
                 if (isLoadingLive && departures.isEmpty()) Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AppOrange) }
@@ -1561,9 +1647,10 @@ private fun MumbaiLocalDepartureSection(
                 }
                 if (fromStation != null && toStation != null) {
                     MlFareCard(
-                        from     = fromStation,
-                        to       = toStation,
-                        modifier = Modifier.padding(top = 4.dp)
+                        from       = fromStation,
+                        to         = toStation,
+                        modifier   = Modifier.padding(top = 4.dp),
+                        distanceKm = routeOptions.minOfOrNull { it.railKm() }
                     )
                 }
             }
@@ -1891,7 +1978,7 @@ internal fun MlRouteCard(
             Text(subText, fontFamily = LedFontFamily, fontSize = 14.sp, color = Color(0xFF888888))
 
             // Row 4: inline fare + Check Fare button
-            val fareResult = remember(route.from.code, route.to.code) { calculateMlFare(route.from, route.to) }
+            val fareResult = remember(route) { route.fare() }
             if (fareResult != null) {
                 HorizontalDivider(color = Color(0xFFF0F0F0), modifier = Modifier.padding(top = 4.dp))
                 Row(
@@ -2583,103 +2670,6 @@ private fun CoachItem(coach: CoachInfo, shimmerProgress: Float, mirrored: Boolea
             color      = if (isHighlighted) AppOrange.copy(0.75f) else Color(0xFF888888))
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  Affiliate banners
-// ─────────────────────────────────────────────────────────────────────────────
-
-private data class AffiliateBanner(
-    val brand: String, val headline: String, val subtext: String, val cta: String,
-    val bgLight: Color, val bgDeep: Color, val accent: Color,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val playStoreQuery: String
-)
-
-private val affiliateBanners = listOf(
-    AffiliateBanner("IRCTC",      "Book Train Tickets",  "Tatkal, general & waiting list",  "Book Now →", Color(0xFFDEECFA), Color(0xFFC4D9F4), Color(0xFF1565C0), Icons.Outlined.DirectionsRailway, "irctc rail connect"),
-    AffiliateBanner("OLA CABS",   "₹150 Off First Ride", "AC cab at your doorstep",          "Ride Now →", Color(0xFFDEF5E7), Color(0xFFC2E8CF), Color(0xFF1E7B40), Icons.Outlined.LocalTaxi,         "ola cabs"),
-    AffiliateBanner("GOIBIBO",    "Hotels – 60% Off",    "Stay deals across India",          "Explore →",  Color(0xFFFDE8EF), Color(0xFFF9CDDB), Color(0xFFD81B60), Icons.Outlined.Hotel,              "goibibo hotels"),
-    AffiliateBanner("PHONEPE",    "Instant Recharge",    "All networks · No extra charge",   "Recharge →", Color(0xFFEDE8FD), Color(0xFFD9CEFA), Color(0xFF6930C3), Icons.Outlined.PhoneAndroid,       "phonepe"),
-    AffiliateBanner("MAKEMYTRIP", "Flights from ₹1,499", "Compare 500+ airlines instantly", "Search →",   Color(0xFFFEF0E4), Color(0xFFFDDAC2), Color(0xFFD64C15), Icons.Outlined.Flight,             "makemytrip flights"),
-)
-
-@Composable
-private fun AffiliateBannersSection() {
-    val listState   = rememberLazyListState()
-    val currentPage by remember { derivedStateOf { listState.firstVisibleItemIndex } }
-
-    LaunchedEffect(Unit) {
-        while (true) { delay(3000); listState.animateScrollToItem((listState.firstVisibleItemIndex + 1) % affiliateBanners.size) }
-    }
-
-    val s = LocalStrings.current
-    Column {
-        Row(
-            modifier              = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment     = Alignment.CenterVertically
-        ) {
-            Text(s.partnerOffers, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = AppMuted)
-            Box(modifier = Modifier.clip(RoundedCornerShape(50.dp)).background(Zinc100).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                Text(s.ads, fontSize = 10.sp, color = Zinc500, fontWeight = FontWeight.Medium)
-            }
-        }
-        LazyRow(state = listState, contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(affiliateBanners) { AffiliateBannerCard(it) }
-        }
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            affiliateBanners.indices.forEach { i ->
-                val isActive = i == currentPage
-                val dotWidth by animateFloatAsState(targetValue = if (isActive) 20f else 6f, animationSpec = tween(250), label = "dot_$i")
-                Box(modifier = Modifier.padding(horizontal = 3.dp).size(width = dotWidth.dp, height = 6.dp).clip(RoundedCornerShape(50.dp))
-                    .background(if (isActive) affiliateBanners[currentPage].accent else Zinc200))
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-    }
-}
-
-@Composable
-private fun AffiliateBannerCard(banner: AffiliateBanner) {
-    val context = LocalContext.current
-    Box(
-        modifier = Modifier
-            .width(272.dp)
-            .height(110.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(listOf(banner.bgLight, banner.bgDeep)))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication        = null
-            ) {
-                val uri = Uri.parse("market://search?q=${Uri.encode(banner.playStoreQuery)}")
-                try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                catch (_: Exception) {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://play.google.com/store/search?q=${Uri.encode(banner.playStoreQuery)}"))
-                    )
-                }
-            }
-    ) {
-        Box(modifier = Modifier.width(4.dp).fillMaxHeight().background(banner.accent.copy(alpha = 0.65f)).align(Alignment.CenterStart))
-        Icon(banner.icon, null, tint = banner.accent.copy(alpha = 0.10f), modifier = Modifier.size(96.dp).align(Alignment.CenterEnd).padding(end = 10.dp))
-        Row(modifier = Modifier.fillMaxSize().padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(banner.brand, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp, color = banner.accent.copy(alpha = 0.75f))
-                Spacer(Modifier.height(3.dp))
-                Text(banner.headline, fontSize = 16.sp, fontWeight = FontWeight.Black, color = Color(0xFF1A1A2E), maxLines = 1)
-                Text(banner.subtext, fontSize = 11.sp, color = Color(0xFF5A607A), maxLines = 1)
-                Spacer(Modifier.height(10.dp))
-                Box(modifier = Modifier.clip(RoundedCornerShape(50.dp)).background(banner.accent).padding(horizontal = 13.dp, vertical = 5.dp)) {
-                    Text(banner.cta, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
-        }
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  PNR Boarding-pass card  (home screen, shown when PNR result arrives)

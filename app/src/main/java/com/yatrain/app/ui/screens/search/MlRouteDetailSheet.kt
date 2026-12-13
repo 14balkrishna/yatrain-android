@@ -1,10 +1,6 @@
 package com.yatrain.app.ui.screens.search
 
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +22,18 @@ import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Tram
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
+import com.yatrain.app.i18n.StationNameL10n
+import com.yatrain.app.i18n.tr
+import com.yatrain.app.i18n.trf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,40 +42,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yatrain.app.i18n.AppStrings
 import com.yatrain.app.i18n.LocalStrings
+import com.yatrain.app.ui.components.AdBannerCarousel
+import com.yatrain.app.ui.screens.subscription.SubscriptionViewModel
 import com.yatrain.app.ui.theme.AppNavy
 import com.yatrain.app.ui.theme.AppOrange
 import com.yatrain.app.ui.theme.LedFontFamily
 
 private enum class FareClassRd { SECOND, FIRST, AC }
 
-// String constants used in this screen (not in AppStrings to avoid DEX register limit)
-private const val STR_YOUR_JOURNEY    = "YOUR JOURNEY"
-private const val STR_LEAVES          = "LEAVES"
-private const val STR_ARRIVES         = "ARRIVES"
-private const val STR_TRAVEL          = "TRAVEL"
-private const val STR_ROUTE           = "ROUTE"
-private const val STR_BOARD           = "Board"
-private const val STR_ALIGHT          = "Alight"
-private const val STR_ARRIVE          = "Arrive"
-private const val STR_YOUR_DEST       = "your destination"
-private const val STR_TOWARDS         = "towards"
-private const val STR_SHOW_ON_MAP     = "Show this route on the map"
-private const val STR_GET_THERE_FROM  = "GET THERE FROM"
-private const val STR_RIDE_NOTE       = "Ride links open partner apps. Yatrain may earn a commission."
-private const val STR_TOTALS_NOTE     = "Total single-journey · one ticket covers all changes"
-private fun waitStr(mins: Int, minUnit: String) = "wait $mins $minUnit"
-private fun formatMins(mins: Int): String = when {
-    mins < 60      -> "${mins}m"
-    mins % 60 == 0 -> "${mins / 60}h"
-    else           -> "${mins / 60}h ${mins % 60}m"
-}
+// ── Colours: same values as the iOS journey screen ──────────────────────────────
+private val RdBg      = Color(0xFFEFF3FB)
+private val RdNavy    = Color(0xFF0E1F4B)
+private val RdBlue    = Color(0xFF173573)
+private val RdOrange  = Color(0xFFFF6B00)
+private val RdGreen   = Color(0xFF10B981)
+private val RdZinc200 = Color(0xFFE2E8F0)
+private val RdZinc400 = Color(0xFF94A3B8)
+private val RdZinc500 = Color(0xFF64748B)
+private val RdZinc600 = Color(0xFF475569)
+private val RdZinc700 = Color(0xFF334155)
 
 private fun MlLine.lineColor(): Color = when (this) {
-    MlLine.WESTERN -> Color(0xFF1f9d55)   // green — matches iOS Western line
-    MlLine.CENTRAL -> Color(0xFF7B68EE)
-    MlLine.HARBOUR -> Color(0xFF00ACC1)
+    MlLine.WESTERN -> Color(0xFF2FA84F)
+    MlLine.CENTRAL -> Color(0xFFE0462F)
+    MlLine.HARBOUR -> Color(0xFF4A4FB0)
 }
 
 private fun MlLine.displayNameStr(s: AppStrings): String = when (this) {
@@ -76,83 +78,90 @@ private fun MlLine.displayNameStr(s: AppStrings): String = when (this) {
     MlLine.HARBOUR -> s.mlLineHarbour
 }
 
+/** Stations of a leg, origin and destination included (falls back across lines). */
+private fun legStations(leg: MlRouteLeg): List<String> =
+    stationsBetween(leg.fromCode, leg.toCode, leg.line).takeIf { it.size >= 2 }
+        ?: stationsBetweenFromTemplate(leg.fromCode, leg.toCode).takeIf { it.size >= 2 }
+        ?: listOf(leg.fromName, leg.toName)
+
+private fun MlRouteOption.interchanges(): List<String> =
+    segments.filterIsInstance<MlRouteSegment.Walk>().map { it.info.toName }
+
+@Composable
+private fun durationText(m: Int): String =
+    if (m >= 60) trf("ml.r.hm", m / 60, m % 60) else trf("ml.r.min", m)
+
+@Composable
+private fun stopsText(n: Int): String = if (n == 1) tr("ml.r.stops_1") else trf("ml.r.stops_n", n)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MlRouteDetailSheet(
-    route:         MlRouteOption,
-    nowMins:       Int,
-    onDismiss:     () -> Unit,
-    onSeeOnMap:    () -> Unit = {},
-    onPlanJourney: () -> Unit = {}
+    route:            MlRouteOption,
+    allRouteOptions:  List<MlRouteOption> = emptyList(),
+    nowMins:          Int,
+    onDismiss:        () -> Unit,
+    onSeeOnMap:       () -> Unit = {},
+    onPlanJourney:    () -> Unit = {}
 ) {
     val s       = LocalStrings.current
-    val context = LocalContext.current
+    val lang    = s.langCode
+    val subVm: SubscriptionViewModel = viewModel()
+    val isPro by subVm.isPro.collectAsStateWithLifecycle()
 
+    // Route options, like iOS: the tapped train's journey first, then the other ways to get there.
+    val options = remember(route, allRouteOptions) {
+        if (route in allRouteOptions) allRouteOptions
+        else listOf(route) + allRouteOptions.filter { o ->
+            o.legs.map { it.line } != route.legs.map { it.line } || o.interchanges() != route.interchanges()
+        }
+    }
+    var currentRoute  by remember(route) { mutableStateOf(route) }
     var passengers    by remember { mutableStateOf(1) }
     var selectedClass by remember { mutableStateOf(FareClassRd.SECOND) }
     val bellAlerts    = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
     var bellTarget    by remember { mutableStateOf<Pair<String, Int>?>(null) }  // (stationName, timeMins)
 
-    // Sum actual leg distances so cross-line fares are based on real rail km, not endpoint haversine
-    val totalDistKm = remember(route) { route.legs.sumOf { legDistanceKm(it.fromCode, it.toCode, it.line) } }
-    val fareResult  = remember(route.from.code, route.to.code, totalDistKm) {
-        calculateMlFareByDistance(route.from, route.to, totalDistKm)
+    val totalDistKm = remember(currentRoute) { currentRoute.legs.sumOf { legDistanceKm(it.fromCode, it.toCode, it.line) } }
+    val fareResult  = remember(currentRoute.from.code, currentRoute.to.code, totalDistKm) {
+        calculateMlFareByDistance(currentRoute.from, currentRoute.to, totalDistKm)
     }
-    val arrivalMins = route.firstDepartureMins + route.totalMins
-    val leavesStr   = minsTo12h(route.firstDepartureMins)
-    val arrivesStr  = minsTo12h(arrivalMins)
-    val totalStops  = route.legs.sumOf { leg -> stopsBetween(leg.fromCode, leg.toCode, leg.line) }
-    val changeAt    = if (route.interchangeCount == 1) {
-        (route.segments.firstOrNull { it is MlRouteSegment.Walk } as? MlRouteSegment.Walk)?.info?.toName
-    } else null
+    val openMap = { onDismiss(); onSeeOnMap() }
 
     BackHandler(onBack = onDismiss)
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFFF0F2F5))) {
+    Box(modifier = Modifier.fillMaxSize().background(RdBg)) {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            // Top navigation bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFFF0F2F5))
-                    .statusBarsPadding()
-                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Top bar: round back button + centred title (iOS inline navigation title)
+            Box(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = AppNavy)
+                Box(
+                    Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).background(Color.White)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.cancel, tint = RdNavy, modifier = Modifier.size(22.dp))
                 }
-                Text(
-                    STR_YOUR_JOURNEY,
-                    fontFamily    = LedFontFamily,
-                    fontSize      = 13.sp,
-                    fontWeight    = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                    color         = AppNavy
-                )
+                Text(tr("ml.r.title"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RdNavy)
             }
 
-            Column(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 40.dp)) {
-                // 1. Journey summary (dark navy card, includes map button)
-                JourneySummaryCard(
-                    route = route, leavesStr = leavesStr, arrivesStr = arrivesStr,
-                    totalMins = route.totalMins, totalStops = totalStops,
-                    distKm = totalDistKm, changeAt = changeAt, s = s,
-                    onSeeOnMap = { onDismiss(); onSeeOnMap() }
-                )
-
-                Spacer(Modifier.height(10.dp))
-
-                // 2. Route timeline (white card)
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                JourneySummaryCard(currentRoute, totalDistKm, lang, s, openMap)
+                if (options.size > 1) {
+                    RouteOptionsSection(options, currentRoute, lang) { currentRoute = it }
+                }
                 RouteTimelineCard(
-                    route      = route,
+                    route      = currentRoute,
                     s          = s,
+                    lang       = lang,
                     bellAlerts = bellAlerts,
+                    onOpenTrain = openMap,
                     onBellTap  = { name, timeMins -> bellTarget = name to timeMins }
                 )
-
-                Spacer(Modifier.height(10.dp))
-
-                // 3. Fare section (always shown; falls back to unavailable message)
                 InlineFareSection(
                     result        = fareResult,
                     selectedClass = selectedClass,
@@ -161,423 +170,291 @@ fun MlRouteDetailSheet(
                     onPaxChange   = { passengers = it },
                     s             = s
                 )
-                Spacer(Modifier.height(20.dp))
-
-                // 4. Last-mile
-                LastMileSection(toStation = route.to, s = s, context = context)
-
-                Spacer(Modifier.height(16.dp))
-
-                // Fare disclaimer
-                Text(
-                    s.mlFareApprox,
-                    fontFamily = LedFontFamily,
-                    fontSize   = 10.sp,
-                    color      = Color(0xFF9CA3AF),
-                    lineHeight = 14.sp
-                )
-                Spacer(Modifier.height(8.dp))
+                AdBannerCarousel(isPro = isPro)
+                Text(s.mlFareApprox, fontSize = 10.sp, color = RdZinc400, lineHeight = 14.sp)
+                Spacer(Modifier.height(110.dp))   // clear the floating tab bar
             }
         }
     }
 
-    // Bell arrival-alert picker sheet
     bellTarget?.let { (stationName, stationMins) ->
         BellAlertPickerSheet(
             stationName  = stationName,
             stationMins  = stationMins,
             alreadySet   = bellAlerts[stationName],
-            onConfirm    = { mins -> bellAlerts[stationName] = mins; bellTarget = null },
+            onConfirm    = { mins -> bellAlerts.clear(); bellAlerts[stationName] = mins; bellTarget = null },
             onDismiss    = { bellTarget = null }
         )
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Journey Summary Card
+//  Journey summary (navy gradient card)
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun JourneySummaryCard(
-    route:      MlRouteOption,
-    leavesStr:  String,
-    arrivesStr: String,
-    totalMins:  Int,
-    totalStops: Int,
-    distKm:     Double,
-    changeAt:   String?,
-    s:          AppStrings,
-    onSeeOnMap: () -> Unit = {}
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(AppNavy)
-            .padding(horizontal = 20.dp, vertical = 18.dp)
+private fun JourneySummaryCard(route: MlRouteOption, distKm: Double, lang: String, s: AppStrings, onSeeOnMap: () -> Unit) {
+    val legs      = route.legs
+    val estimated = legs.any { it.trainNumber == null }
+    val lastLeg   = legs.lastOrNull()
+    val arrival   = lastLeg?.let { (if (estimated) "~" else "") + minsTo12h((it.arrivalMins + (it.delayMinutes ?: 0)) % 1440) } ?: "--"
+    val duration  = route.totalMins + (lastLeg?.delayMinutes ?: 0)
+    val hops      = legs.sumOf { legStations(it).size - 1 }
+    val via       = route.interchanges().joinToString(", ") { StationNameL10n.name(it, lang) }
+    val changes   = when (route.interchangeCount) {
+        0    -> tr("ml.r.direct")
+        1    -> trf("ml.changes_at_1", via)
+        else -> trf("ml.changes_at_n", route.interchangeCount, via)
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF173573), Color(0xFF13264D))))
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column {
-            Text(
-                STR_YOUR_JOURNEY,
-                fontFamily    = LedFontFamily,
-                fontSize      = 10.sp,
-                letterSpacing = 1.8.sp,
-                color         = Color.White.copy(alpha = 0.45f)
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    route.from.name,
-                    fontFamily = LedFontFamily, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                    color = Color.White, maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Text("  →  ", fontFamily = LedFontFamily, fontSize = 16.sp, color = Color.White.copy(0.4f))
-                Text(
-                    route.to.name,
-                    fontFamily = LedFontFamily, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                    color = Color.White, maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+        Text(tr("ml.r.your_journey"), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = if (lang == "en") 2.sp else 0.sp, color = Color.White.copy(0.7f))
+        Text("${StationNameL10n.name(route.from.name, lang, route.from.code)} → ${StationNameL10n.name(route.to.name, lang, route.to.code)}",
+            fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White, lineHeight = 28.sp)
+        Row(Modifier.fillMaxWidth()) {
+            SummaryStat(tr("ml.r.leaves"), legs.firstOrNull()?.departureStr ?: "--", lang, Modifier.weight(1f))
+            SummaryStat(tr("ml.r.arrives"), arrival, lang, Modifier.weight(1f))
+            SummaryStat(tr("ml.r.travel"), durationText(duration), lang, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            legs.forEachIndexed { i, leg ->
+                if (i > 0) Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Color.White.copy(0.6f), modifier = Modifier.size(12.dp))
+                LinePill(leg.line, s)
             }
-            Spacer(Modifier.height(16.dp))
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SummaryTimeCell(STR_LEAVES,  leavesStr,          Modifier.weight(1f))
-                SummaryTimeCell(STR_ARRIVES, arrivesStr,         Modifier.weight(1f))
-                SummaryTimeCell(STR_TRAVEL,  formatMins(totalMins), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                route.legs.map { it.line }.distinct().forEach { LineBadgeOnNavy(it, s) }
-            }
-            Spacer(Modifier.height(10.dp))
-            val parts = buildList<String> {
-                when {
-                    route.interchangeCount == 0 -> add("Direct")
-                    changeAt != null            -> add("1 change at $changeAt")
-                    else                        -> add("${route.interchangeCount} changes")
-                }
-                if (totalStops > 0) add("$totalStops stops")
-                add("${"%.1f".format(distKm)} km")
-            }
-            Text(parts.joinToString(" · "), fontFamily = LedFontFamily, fontSize = 13.sp, color = Color.White.copy(0.65f))
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick  = onSeeOnMap,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape    = RoundedCornerShape(12.dp),
-                colors   = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = AppNavy)
-            ) {
-                Icon(Icons.Outlined.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(STR_SHOW_ON_MAP, fontFamily = LedFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
+        }
+        Text("$changes · ${stopsText(hops)} · ${"%.1f".format(distKm)} km",
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(0.85f))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White)
+                .clickable(onClick = onSeeOnMap).padding(vertical = 11.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Map, null, tint = RdNavy, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(tr("ml.r.show_map"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RdNavy)
         }
     }
 }
 
 @Composable
-private fun SummaryTimeCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(label, fontFamily = LedFontFamily, fontSize = 10.sp, letterSpacing = 1.sp, color = Color.White.copy(0.45f))
-        Spacer(Modifier.height(4.dp))
-        Text(value, fontFamily = LedFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+private fun SummaryStat(label: String, value: String, lang: String, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = if (lang == "en") 1.2.sp else 0.sp,
+            color = Color.White.copy(0.6f))
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color.White, maxLines = 1)
     }
 }
 
 @Composable
-private fun LineBadgeOnNavy(line: MlLine, s: AppStrings) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50.dp))
-            .background(line.lineColor())
-            .padding(horizontal = 12.dp, vertical = 5.dp)
-    ) {
-        Text(line.displayNameStr(s), fontFamily = LedFontFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+private fun LinePill(line: MlLine, s: AppStrings, vertical: Int = 4) {
+    Text(line.displayNameStr(s), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(line.lineColor()).padding(horizontal = 8.dp, vertical = vertical.dp))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Route options (horizontal cards)
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun RouteOptionsSection(options: List<MlRouteOption>, current: MlRouteOption, lang: String, onSelect: (MlRouteOption) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("ml.r.options"), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = if (lang == "en") 1.5.sp else 0.sp, color = RdZinc500)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val firstChanges = options.first().interchangeCount
+            options.forEachIndexed { i, o ->
+                val on    = o == current
+                val via   = o.interchanges().joinToString(", ") { StationNameL10n.name(it, lang) }
+                val label = tr(when {
+                    i == 0 -> "ml.r.recommended"
+                    o.interchangeCount < firstChanges -> "ml.r.fewer_changes"
+                    else -> "ml.r.alternative"
+                })
+                val viaText = when (o.interchangeCount) {
+                    0    -> tr("ml.r.direct")
+                    1    -> trf("ml.r.via_1", via)
+                    else -> trf("ml.r.via_n", o.interchangeCount, via)
+                }
+                Column(
+                    Modifier.width(190.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (on) RdNavy else Color.White)
+                        .border(if (on) 0.dp else 1.dp, if (on) Color.Transparent else RdZinc200, RoundedCornerShape(14.dp))
+                        .clickable { onSelect(o) }.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White.copy(0.8f) else RdOrange)
+                    Text(trf("ml.approx_min", o.totalMins), fontSize = 16.sp, fontWeight = FontWeight.Black,
+                        color = if (on) Color.White else RdNavy)
+                    Text(viaText, fontSize = 11.sp, color = if (on) Color.White.copy(0.85f) else RdZinc500,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        o.legs.forEach { l -> Box(Modifier.size(18.dp, 5.dp).clip(RoundedCornerShape(50)).background(l.line.lineColor())) }
+                    }
+                }
+            }
+        }
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Route Timeline Card
+//  Route timeline
 // ─────────────────────────────────────────────────────────────────────────────
-
-private val RAIL_COL_W = 24.dp
 
 @Composable
 private fun RouteTimelineCard(
     route:       MlRouteOption,
     s:           AppStrings,
-    bellAlerts:  Map<String, Int> = emptyMap(),
-    onBellTap:   (stationName: String, stationTimeMins: Int) -> Unit = { _, _ -> }
+    lang:        String,
+    bellAlerts:  Map<String, Int>,
+    onOpenTrain: () -> Unit,
+    onBellTap:   (stationName: String, stationTimeMins: Int) -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
-            .padding(horizontal = 20.dp, vertical = 18.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White)
+            .border(1.dp, RdZinc200, RoundedCornerShape(18.dp)).padding(16.dp)
     ) {
-        Column {
-            Text(
-                STR_ROUTE,
-                fontFamily    = LedFontFamily,
-                fontSize      = 10.sp,
-                letterSpacing = 1.8.sp,
-                fontWeight    = FontWeight.Bold,
-                color         = Color(0xFF6B7280)
-            )
-            Spacer(Modifier.height(16.dp))
-
-            val segments   = route.segments
-            val lastSegIdx = segments.lastIndex
-
-            segments.forEachIndexed { idx, seg ->
-                androidx.compose.runtime.key(idx) {
-                    when (seg) {
-                        is MlRouteSegment.Train -> {
-                            val leg       = seg.leg
-                            val lineColor = leg.line.lineColor()
-                            val lineName  = leg.line.displayNameStr(s)
-                            val towards   = terminusName(leg.fromCode, leg.toCode, leg.line)
-                            val distKm    = legDistanceKm(leg.fromCode, leg.toCode, leg.line)
-                            val isLastLeg = idx == lastSegIdx
-                            val allSt     = stationsBetween(leg.fromCode, leg.toCode, leg.line)
-                            val midSt     = remember(allSt) { allSt.drop(1).dropLast(1) }
-                            var showStops by remember { mutableStateOf(false) }
-
-                            // 1. Origin station (no bell — user is boarding)
-                            RailOriginDestRow(
-                                name       = leg.fromName,
-                                timeStr    = leg.departureStr,
-                                label      = if (leg.platform > 0) "$STR_BOARD · Platform ${leg.platform}" else "$STR_BOARD · $lineName",
-                                lineColor  = lineColor,
-                                lineBefore = false,
-                                lineAfter  = true,
-                                bellSet    = false,
-                                onBell     = null
-                            )
-
-                            // 2. Direction/speed info
-                            RailLineInfoRow(lineName, towards, leg.isFast, lineColor)
-
-                            // 2b. Train number + delay (when known from live data)
-                            if (leg.trainNumber != null) {
-                                RailTrainNumberRow(leg.trainNumber, leg.delayMinutes, lineColor)
-                            }
-
-                            // 3. Stops toggle
-                            RailStopsToggle(
-                                stops    = midSt.size,
-                                mins     = leg.travelMins,
-                                distKm   = distKm,
-                                expanded = showStops,
-                                onToggle = { showStops = !showStops },
-                                lineColor = lineColor
-                            )
-
-                            // 4. Intermediate stops (expanded by default)
-                            if (showStops) {
-                                midSt.forEachIndexed { i, stName ->
-                                    val frac      = (i + 1f) / (midSt.size + 1f)
-                                    val approxMin = leg.departureMins + ((leg.arrivalMins - leg.departureMins) * frac).toInt()
-                                    RailIntermediateStop(
-                                        name      = stName,
-                                        timeStr   = "~${minsTo12h(approxMin)}",
-                                        lineColor = lineColor,
-                                        bellSet   = bellAlerts.containsKey(stName),
-                                        onBell    = { onBellTap(stName, approxMin) }
-                                    )
-                                }
-                            }
-
-                            // 5. Destination station (with bell)
-                            RailOriginDestRow(
-                                name       = leg.toName,
-                                timeStr    = "~${leg.arrivalStr}",
-                                label      = if (isLastLeg) "$STR_ARRIVE · $STR_YOUR_DEST" else "$STR_ALIGHT · change here",
-                                lineColor  = lineColor,
-                                lineBefore = true,
-                                lineAfter  = false,
-                                bellSet    = bellAlerts.containsKey(leg.toName),
-                                onBell     = { onBellTap(leg.toName, leg.arrivalMins) }
-                            )
-                        }
-                        is MlRouteSegment.Walk -> {
-                            val walk        = seg.info
-                            val prevArrival = (segments.getOrNull(idx - 1) as? MlRouteSegment.Train)?.leg?.arrivalMins ?: 0
-                            val nextDep     = (segments.getOrNull(idx + 1) as? MlRouteSegment.Train)?.leg?.departureMins ?: 0
-                            val waitMins    = maxOf(0, nextDep - prevArrival - walk.walkMins)
-                            Spacer(Modifier.height(6.dp))
-                            InterchangeCard(atStation = walk.toName, walkMins = walk.walkMins, waitMins = waitMins, minUnit = s.mlMinUnit, changeAt = s.mlChangeAt)
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                }
+        Text(tr("ml.r.route"), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = if (lang == "en") 1.5.sp else 0.sp, color = RdZinc500,
+            modifier = Modifier.padding(bottom = 10.dp))
+        val legs = route.legs
+        val walks = route.segments.filterIsInstance<MlRouteSegment.Walk>()
+        legs.forEachIndexed { i, leg ->
+            key(route.hashCode(), i) {
+                if (i > 0) InterchangeRow(prev = legs[i - 1], next = leg, walk = walks.getOrNull(i - 1)?.info, s = s, lang = lang)
+                LegView(leg, i == 0, i == legs.lastIndex, s, lang, bellAlerts, onOpenTrain, onBellTap)
             }
         }
     }
 }
 
 @Composable
-private fun RailOriginDestRow(
-    name: String, timeStr: String, label: String, lineColor: Color,
-    lineBefore: Boolean, lineAfter: Boolean,
-    bellSet: Boolean, onBell: (() -> Unit)?
+private fun LegView(
+    leg: MlRouteLeg, isFirst: Boolean, isLast: Boolean, s: AppStrings, lang: String,
+    bellAlerts: Map<String, Int>, onOpenTrain: () -> Unit, onBellTap: (String, Int) -> Unit
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(RAIL_COL_W), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (lineBefore) Box(Modifier.width(2.dp).height(10.dp).background(lineColor))
-                Box(Modifier.size(20.dp).border(3.dp, lineColor, CircleShape))
-                if (lineAfter)  Box(Modifier.width(2.dp).height(10.dp).background(lineColor))
-            }
+    val color    = leg.line.lineColor()
+    val est      = leg.trainNumber == null
+    val delay    = leg.delayMinutes ?: 0
+    val stations = remember(leg) { legStations(leg) }
+    val mid      = stations.drop(1).dropLast(1)
+    var open     by remember(leg) { mutableStateOf(true) }
+    val sn: (String) -> String = { StationNameL10n.name(it, lang) }
+    val arrMins  = (leg.arrivalMins + delay) % 1440
+
+    // Board
+    StationNode(
+        name = StationNameL10n.name(leg.fromName, lang, leg.fromCode),
+        time = (if (est) "~" else "") + leg.departureStr,
+        detail = tr("ml.r.board") + (if (leg.platform > 0) " · " + trf("ml.r.platform", leg.platform.toString()) else ""),
+        color = color, big = isFirst, bellSet = false, onBell = null
+    )
+    // Ride: coloured rail on the left, details on the right
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(20.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(5.dp).fillMaxHeight().background(color))
         }
         Spacer(Modifier.width(12.dp))
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(name, fontFamily = LedFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppNavy)
-                Text(label, fontFamily = LedFontFamily, fontSize = 12.sp, color = Color(0xFF6B7280))
+        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                LinePill(leg.line, s, vertical = 3)
+                Text(trf("ml.r.towards", sn(legTowards(leg.fromCode, leg.toCode, leg.line))),
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RdZinc700,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                leg.isFast?.let { fast ->
+                    Text(tr(if (fast) "ml.r.fast" else "ml.r.slow"), fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color.White,
+                        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(if (fast) RdGreen else Color(0xFF9CA3AF))
+                            .padding(horizontal = 5.dp, vertical = 2.dp))
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(timeStr, fontFamily = LedFontFamily, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
-                if (onBell != null) {
-                    IconButton(onClick = onBell, modifier = Modifier.size(28.dp)) {
-                        Icon(
-                            imageVector        = if (bellSet) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
-                            contentDescription = "Set arrival alert",
-                            tint               = if (bellSet) AppOrange else Color(0xFF9CA3AF),
-                            modifier           = Modifier.size(18.dp)
-                        )
+            val no = leg.trainNumber
+            if (no != null) {
+                Row(Modifier.clickable(onClick = onOpenTrain), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Filled.Tram, null, tint = RdBlue, modifier = Modifier.size(14.dp))
+                    Text(leg.terminus?.let { trf("ml.r.train_to", no, sn(it)) } ?: trf("ml.r.train", no),
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RdBlue)
+                    if (delay > 0) Text("+" + trf("ml.r.min", delay), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = RdBlue, modifier = Modifier.size(14.dp))
+                }
+            } else {
+                Text(tr("ml.r.no_listing"), fontSize = 11.sp, color = RdZinc500)
+            }
+            Row(
+                Modifier.then(if (mid.isNotEmpty()) Modifier.clickable { open = !open } else Modifier),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("${stopsText(stations.size - 1)} · ${trf("ml.r.min", leg.travelMins)} · ${"%.1f".format(legDistanceKm(leg.fromCode, leg.toCode, leg.line))} km",
+                    fontSize = 12.sp, color = RdZinc500)
+                if (mid.isNotEmpty()) Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
+                    tint = RdZinc400, modifier = Modifier.size(16.dp))
+            }
+            if (open) {
+                Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    mid.forEachIndexed { k, st ->
+                        val eta = leg.departureMins + ((leg.arrivalMins - leg.departureMins) * (k + 1f) / (mid.size + 1f)).toInt() + delay
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(8.dp).border(2.dp, color, CircleShape))
+                            Text(sn(st), fontSize = 12.sp, color = RdZinc700, modifier = Modifier.weight(1f))
+                            Text("~" + minsTo12h(eta % 1440), fontSize = 11.sp, color = RdZinc400)
+                            BellIcon(bellAlerts.containsKey(st), 18.dp) { onBellTap(st, eta) }
+                        }
                     }
                 }
             }
         }
     }
+    // Alight
+    StationNode(
+        name = StationNameL10n.name(leg.toName, lang, leg.toCode),
+        time = (if (est) "~" else "") + minsTo12h(arrMins),
+        detail = tr(if (isLast) "ml.r.arrive" else "ml.r.get_off"),
+        color = color, big = isLast,
+        bellSet = bellAlerts.containsKey(leg.toName), onBell = { onBellTap(leg.toName, arrMins) }
+    )
 }
 
 @Composable
-private fun RailLineInfoRow(lineName: String, towards: String, isFast: Boolean?, lineColor: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(RAIL_COL_W), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(2.dp).height(32.dp).background(lineColor))
+private fun StationNode(name: String, time: String, detail: String, color: Color, big: Boolean, bellSet: Boolean, onBell: (() -> Unit)?) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(20.dp).clip(CircleShape).background(Color.White).border(if (big) 5.dp else 3.dp, color, CircleShape))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(name, fontSize = if (big) 16.sp else 14.sp, fontWeight = FontWeight.Bold, color = RdNavy)
+            Text(detail, fontSize = 11.sp, color = RdZinc500)
         }
-        Spacer(Modifier.width(12.dp))
-        Row(
-            verticalAlignment     = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier              = Modifier.padding(vertical = 4.dp)
-        ) {
-            Box(Modifier.clip(RoundedCornerShape(50.dp)).background(lineColor).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                Text(lineName, fontFamily = LedFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-            Text(STR_TOWARDS + " " + towards, fontFamily = LedFontFamily, fontSize = 12.sp, color = Color(0xFF6B7280))
-            if (isFast != null) {
-                Box(Modifier.border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(50.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                    Text(if (isFast) "FAST" else "SLOW", fontFamily = LedFontFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B7280))
-                }
-            }
-        }
+        Text(time, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RdNavy)
+        if (onBell != null) BellIcon(bellSet, 20.dp, onBell)
     }
 }
 
 @Composable
-private fun RailTrainNumberRow(trainNumber: String, delayMins: Int?, lineColor: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(RAIL_COL_W), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(2.dp).height(28.dp).background(lineColor))
-        }
-        Spacer(Modifier.width(12.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(vertical = 2.dp)
-        ) {
-            Icon(Icons.Outlined.DirectionsRailway, null, tint = Color(0xFF6B7280), modifier = Modifier.size(14.dp))
-            Text("Train $trainNumber", fontFamily = LedFontFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF374151))
-            if (delayMins != null && delayMins > 0) {
-                Text("+$delayMins min", fontFamily = LedFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
-            }
-            Icon(Icons.Filled.ChevronRight, null, tint = Color(0xFF9CA3AF), modifier = Modifier.size(14.dp))
-        }
-    }
+private fun BellIcon(set: Boolean, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Icon(
+        if (set) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone, null,
+        tint = if (set) RdOrange else RdZinc400,
+        modifier = Modifier.size(size + 8.dp).clip(CircleShape).clickable(onClick = onClick).padding(4.dp)
+    )
 }
 
 @Composable
-private fun RailStopsToggle(stops: Int, mins: Int, distKm: Double, expanded: Boolean, onToggle: () -> Unit, lineColor: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(RAIL_COL_W), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(2.dp).height(36.dp).background(lineColor))
-        }
-        Spacer(Modifier.width(12.dp))
-        Row(
-            Modifier.clickable(onClick = onToggle).padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val parts = buildList<String> {
-                if (stops > 0) add("$stops ${if (stops == 1) "stop" else "stops"}")
-                add("$mins min")
-                if (distKm > 0.1) add("${"%.1f".format(distKm)} km")
-            }
-            Text(parts.joinToString(" · "), fontFamily = LedFontFamily, fontSize = 12.sp, color = Color(0xFF6B7280))
-            Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = Color(0xFF9CA3AF), modifier = Modifier.size(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun RailIntermediateStop(name: String, timeStr: String, lineColor: Color, bellSet: Boolean, onBell: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(RAIL_COL_W), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.width(2.dp).height(8.dp).background(lineColor))
-                Box(Modifier.size(12.dp).border(2.dp, lineColor, CircleShape))
-                Box(Modifier.width(2.dp).height(8.dp).background(lineColor))
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(name, fontFamily = LedFontFamily, fontSize = 14.sp, color = Color(0xFF374151), modifier = Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(timeStr, fontFamily = LedFontFamily, fontSize = 13.sp, color = Color(0xFF6B7280))
-                IconButton(onClick = onBell, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        if (bellSet) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
-                        null, tint = if (bellSet) AppOrange else Color(0xFF9CA3AF), modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InterchangeCard(atStation: String, walkMins: Int, waitMins: Int, minUnit: String, changeAt: String) {
+private fun InterchangeRow(prev: MlRouteLeg, next: MlRouteLeg, walk: MlWalk?, s: AppStrings, lang: String) {
+    val walkMins = walk?.walkMins ?: 3
+    val wait = maxOf(0, ((next.departureMins - (prev.arrivalMins + (prev.delayMinutes ?: 0))) % 1440 + 1440) % 1440 - walkMins)
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFFFFF3E0))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment     = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp))
+            .background(RdOrange.copy(alpha = 0.08f)).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top
     ) {
-        Box(
-            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(AppOrange.copy(0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Outlined.DirectionsWalk, contentDescription = null, tint = AppOrange, modifier = Modifier.size(20.dp))
-        }
-        Column {
-            Text("$changeAt $atStation", fontFamily = LedFontFamily, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
-            Spacer(Modifier.height(2.dp))
-            val walkText = buildString {
-                append("Walk ~$walkMins $minUnit")
-                if (waitMins > 0) append("  ·  ${waitStr(waitMins, minUnit)}")
-            }
-            Text(walkText, fontFamily = LedFontFamily, fontSize = 12.sp, color = Color(0xFF9C6E00))
+        Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null, tint = RdOrange, modifier = Modifier.size(20.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(trf("ml.r.change_at", StationNameL10n.name(next.fromName, lang, next.fromCode)),
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RdOrange)
+            Text(trf("ml.r.walk", walkMins, next.line.displayNameStr(s)) + " · " + trf("ml.r.wait", wait),
+                fontSize = 11.sp, color = RdZinc600)
         }
     }
 }
@@ -635,12 +512,23 @@ private fun BellAlertPickerSheet(
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick  = {
-                    val alarmMins = ((stationMins - selected + 24 * 60) % (24 * 60))
-                    com.yatrain.app.services.local.MlDailyAlarms.set(
-                        context, alarmMins / 60, alarmMins % 60,
-                        "Arriving ${stationName} in ${selected} min"
-                    )
-                    onConfirm(selected)
+                    // One-time alarm for THIS journey (not a daily repeat): minutes until the
+                    // train reaches the stop, minus the chosen lead. Shares the app's single
+                    // "get off" alarm slot, so a new bell replaces the previous one.
+                    val now   = currentDayMinutes()
+                    val delta = ((stationMins - now) % 1440 + 1440) % 1440
+                    if (delta > 1440 - 90) {
+                        android.widget.Toast.makeText(context, "This stop has already passed", android.widget.Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    } else {
+                        val trigger = maxOf(System.currentTimeMillis() + 5_000L,
+                            System.currentTimeMillis() + (delta - selected) * 60_000L)
+                        val id = "rd-$stationName-$stationMins"
+                        val res = com.yatrain.app.services.local.LocalArrivalAlarms.schedule(
+                            context, id, stationName, selected, "timetable", trigger)
+                        if (res == "inexact") com.yatrain.app.services.live.ExactAlarms.askIfNeeded(context)
+                        onConfirm(selected)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape    = RoundedCornerShape(16.dp),
@@ -689,15 +577,15 @@ private fun InlineFareSection(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Header
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(s.mlFareHeader, fontFamily = LedFontFamily, fontSize = 10.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold, color = AppOrange)
+                Text(s.mlFareHeader, fontSize = 10.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold, color = AppOrange)
                 if (result != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (result.isCidco) {
                             Box(modifier = Modifier.clip(RoundedCornerShape(50.dp)).background(Color(0xFF0077B6).copy(0.10f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                                Text(s.mlFareCidcoZone, fontFamily = LedFontFamily, fontSize = 11.sp, color = Color(0xFF0077B6))
+                                Text(s.mlFareCidcoZone, fontSize = 11.sp, color = Color(0xFF0077B6))
                             }
                         }
-                        Text("~${"%.1f".format(result.distanceKm)} km", fontFamily = LedFontFamily, fontSize = 13.sp, color = Color(0xFF6B7280))
+                        Text("~${"%.1f".format(result.distanceKm)} km", fontSize = 13.sp, color = Color(0xFF6B7280))
                     }
                 }
             }
@@ -708,7 +596,7 @@ private fun InlineFareSection(
                     modifier         = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(s.mlFareUnavailable, fontFamily = LedFontFamily, fontSize = 13.sp, color = Color(0xFF9CA3AF))
+                    Text(s.mlFareUnavailable, fontSize = 13.sp, color = Color(0xFF9CA3AF))
                 }
             } else {
                 // Class selector
@@ -724,7 +612,7 @@ private fun InlineFareSection(
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, fontFamily = LedFontFamily, fontSize = 12.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal, color = if (isSel) Color.White else Color(0xFF6B7280))
+                            Text(label, fontSize = 12.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal, color = if (isSel) Color.White else Color(0xFF6B7280))
                         }
                     }
                 }
@@ -738,7 +626,7 @@ private fun InlineFareSection(
                 }
 
                 HorizontalDivider(color = Color(0xFFECEEF1))
-                Text(s.mlFareApprox, fontFamily = LedFontFamily, fontSize = 10.sp, color = Color(0xFF9CA3AF), lineHeight = 14.sp)
+                Text(s.mlFareApprox, fontSize = 10.sp, color = Color(0xFF9CA3AF), lineHeight = 14.sp)
             }
         }
     }
@@ -750,7 +638,7 @@ private fun InlineFareSection(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(s.passengers, fontFamily = LedFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
+            Text(s.passengers, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Combined [−|+] pill
                 Box(
@@ -769,7 +657,7 @@ private fun InlineFareSection(
                                 ) { if (passengers > 1) onPaxChange(passengers - 1) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("−", fontFamily = LedFontFamily, fontSize = 20.sp, color = if (passengers > 1) AppNavy else Color(0xFFD1D5DB))
+                            Text("−", fontSize = 20.sp, color = if (passengers > 1) AppNavy else Color(0xFFD1D5DB))
                         }
                         Box(Modifier.width(1.dp).height(20.dp).background(Color(0xFFD1D5DB)))
                         Box(
@@ -782,12 +670,12 @@ private fun InlineFareSection(
                                 ) { if (passengers < 9) onPaxChange(passengers + 1) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("+", fontFamily = LedFontFamily, fontSize = 20.sp, color = if (passengers < 9) AppNavy else Color(0xFFD1D5DB))
+                            Text("+", fontSize = 20.sp, color = if (passengers < 9) AppNavy else Color(0xFFD1D5DB))
                         }
                     }
                 }
                 // Count outside pill
-                Text("$passengers", fontFamily = LedFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AppNavy)
+                Text("$passengers", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AppNavy)
             }
         }
     }
@@ -808,7 +696,6 @@ private fun InlineFareSection(
                 val paxWord = if (passengers == 1) "passenger" else "passengers"
                 Text(
                     "Total single-journey fare for $passengers $paxWord · one ticket covers all changes",
-                    fontFamily = LedFontFamily,
                     fontSize   = 10.sp,
                     color      = Color(0xFF9CA3AF),
                     lineHeight = 14.sp
@@ -821,8 +708,8 @@ private fun InlineFareSection(
 @Composable
 private fun FareCellInline(label: String, amount: Int, modifier: Modifier = Modifier) {
     Column(modifier = modifier.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("₹$amount", fontFamily = LedFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppNavy)
-        Text(label, fontFamily = LedFontFamily, fontSize = 10.sp, color = Color(0xFF9CA3AF))
+        Text("₹$amount", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppNavy)
+        Text(label, fontSize = 10.sp, color = Color(0xFF9CA3AF))
     }
 }
 
@@ -836,58 +723,15 @@ private fun PaxButton(label: String, enabled: Boolean, onClick: () -> Unit) {
             .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontFamily = LedFontFamily, fontSize = 18.sp, color = if (enabled) AppNavy else Color(0xFFD1D5DB))
+        Text(label, fontSize = 18.sp, color = if (enabled) AppNavy else Color(0xFFD1D5DB))
     }
 }
 
 @Composable
 private fun TotalCell(label: String, amount: Int, modifier: Modifier = Modifier) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("₹$amount", fontFamily = LedFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppNavy)
-        Text(label, fontFamily = LedFontFamily, fontSize = 10.sp, color = Color(0xFF9CA3AF))
+        Text("₹$amount", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppNavy)
+        Text(label, fontSize = 10.sp, color = Color(0xFF9CA3AF))
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Last-mile section
-// ─────────────────────────────────────────────────────────────────────────────
-
-@Composable
-private fun LastMileSection(toStation: MlStation, s: AppStrings, context: android.content.Context) {
-    val lat         = toStation.lat
-    val lng         = toStation.lng
-    val stationName = toStation.name
-
-    Column {
-        Text(
-            "$STR_GET_THERE_FROM ${stationName.uppercase()}",
-            fontFamily    = LedFontFamily,
-            fontSize      = 11.sp,
-            letterSpacing = 1.2.sp,
-            color         = Color(0xFF9CA3AF)
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                Triple("Uber",   "https://m.uber.com/ul/?action=setPickup&dropoff[latitude]=$lat&dropoff[longitude]=$lng&dropoff[nickname]=${Uri.encode(stationName)}", Color(0xFF111111)),
-                Triple("Ola",    "https://book.olacabs.com/?drop_lat=$lat&drop_lng=$lng&drop_name=${Uri.encode(stationName)}&utm_source=yatrain", Color(0xFF27AE60)),
-                Triple("Rapido", "https://rapido.bike/?utm_source=yatrain", Color(0xFFFFB800))
-            ).forEach { (label, url, tint) ->
-                OutlinedButton(
-                    onClick = {
-                        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        catch (e: Exception) { Toast.makeText(context, "Could not open $label", Toast.LENGTH_SHORT).show() }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape    = RoundedCornerShape(10.dp),
-                    border   = BorderStroke(1.dp, tint.copy(alpha = 0.4f)),
-                    colors   = ButtonDefaults.outlinedButtonColors(contentColor = tint)
-                ) {
-                    Text(label, fontFamily = LedFontFamily, fontSize = 13.sp)
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(STR_RIDE_NOTE, fontFamily = LedFontFamily, fontSize = 10.sp, color = Color(0xFF9CA3AF), lineHeight = 14.sp)
-    }
-}

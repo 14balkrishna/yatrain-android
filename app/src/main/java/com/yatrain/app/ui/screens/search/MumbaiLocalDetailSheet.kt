@@ -1,7 +1,5 @@
 package com.yatrain.app.ui.screens.search
 
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -24,8 +22,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yatrain.app.i18n.LocalStrings
 import com.yatrain.app.services.local.MlDailyAlarms
+import com.yatrain.app.ui.components.AdBannerCarousel
+import com.yatrain.app.ui.screens.subscription.SubscriptionViewModel
 import com.yatrain.app.ui.theme.AppMuted
 import com.yatrain.app.ui.theme.AppNavy
 import com.yatrain.app.ui.theme.AppOrange
@@ -43,6 +45,8 @@ fun MumbaiLocalDetailSheet(
 ) {
     val context  = LocalContext.current
     val s        = LocalStrings.current
+    val subVm: SubscriptionViewModel = viewModel()
+    val isPro by subVm.isPro.collectAsStateWithLifecycle()
     val nowMins  = remember { currentDayMinutes() }
     val minsAway = dep.expectedAtMs?.let { ((it - System.currentTimeMillis()) / 60_000L).toInt() } ?: (dep.departureMins - nowMins)
     val platformLabel = dep.platformText ?: if (dep.trainNumber != null) "–" else dep.platform.toString()
@@ -323,46 +327,9 @@ fun MumbaiLocalDetailSheet(
                         }
                     }
                 }
-                // ── Last-mile ride options ───────────────────────────────────
-                if (toStation != null) {
-                    Spacer(Modifier.height(16.dp))
-                    HorizontalDivider(color = Color(0xFFF3F4F6))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Get there from ${dep.destination}",
-                        fontSize      = 11.sp,
-                        fontWeight    = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color         = AppMuted
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier              = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val ctx = context
-                        val lat = toStation.lat
-                        val lng = toStation.lng
-                        val stationName = dep.destination
-                        listOf(
-                            Triple("Uber",   "https://m.uber.com/ul/?action=setPickup&dropoff[latitude]=$lat&dropoff[longitude]=$lng&dropoff[nickname]=${Uri.encode(stationName)}", Color(0xFF000000)),
-                            Triple("Ola",    "https://book.olacabs.com/?drop_lat=$lat&drop_lng=$lng&drop_name=${Uri.encode(stationName)}&utm_source=yatrain",                      Color(0xFF27AE60)),
-                            Triple("Rapido", "https://rapido.bike/?utm_source=yatrain",                                                                                            Color(0xFFFFB800))
-                        ).forEach { (label, url, tint) ->
-                            OutlinedButton(
-                                onClick  = {
-                                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                shape    = RoundedCornerShape(10.dp),
-                                border   = BorderStroke(1.dp, tint.copy(alpha = 0.5f)),
-                                colors   = ButtonDefaults.outlinedButtonColors(contentColor = tint)
-                            ) {
-                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
-                        }
-                    }
-                }
+                // ── Ad banner ───────────────────────────────────────────────
+                Spacer(Modifier.height(16.dp))
+                AdBannerCarousel(isPro = isPro)
             }
         }
     }

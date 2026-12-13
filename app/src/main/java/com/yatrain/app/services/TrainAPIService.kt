@@ -330,7 +330,8 @@ class TrainAPIService {
             departureTime   = normaliseTime(obj.str("from_time", "departure_time", "source_departure_time", "scheduled_departure", "std") ?: ""),
             arrivalTime     = normaliseTime(obj.str("to_time", "arrival_time", "dest_arrival_time", "scheduled_arrival", "sta") ?: ""),
             duration        = obj.str("travel_time", "duration", "travelTime") ?: "",
-            runsOn          = parseRunningDays(obj)
+            runsOn          = parseRunningDays(obj),
+            terminus        = obj.str("dstn_stn_name", "destination_station_name") ?: ""
         )
     }
 

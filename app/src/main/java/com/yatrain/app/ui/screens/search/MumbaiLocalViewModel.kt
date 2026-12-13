@@ -210,7 +210,7 @@ class MumbaiLocalViewModel : ViewModel() {
         // A picked (future) time: the timetable for then — the live board only covers the next 2 h.
         _pickedTime.value?.let { ms ->
             boardJob = viewModelScope.launch {
-                val gen = generateDepartures(from.code, null, minsOf(ms), maxResults = 20)
+                val gen = generateDepartures(from.code, null, minsOf(ms), maxResults = 200)
                 rawDepartures = gen
                 _departures.value = gen.withTranslatedNames()
                 _boardLabel.value = MlBoardLabel.Stale(from.name)
@@ -221,7 +221,7 @@ class MumbaiLocalViewModel : ViewModel() {
         boardJob = viewModelScope.launch {
             // Seed with offline timetable immediately — fast/slow trains are always correct here
             if (_departures.value.isEmpty()) {
-                val gen = generateDepartures(from.code, null, currentDayMinutes(), maxResults = 14)
+                val gen = generateDepartures(from.code, null, currentDayMinutes(), maxResults = 200)
                 if (gen.isNotEmpty()) {
                     rawDepartures = gen
                     _departures.value = gen.withTranslatedNames()
@@ -230,7 +230,7 @@ class MumbaiLocalViewModel : ViewModel() {
             }
             _isLoadingLive.value = _departures.value.isEmpty()
             try {
-                val rawDeps = RailRadarBoard.fetch(from.code, from.line).take(14)
+                val rawDeps = RailRadarBoard.fetch(from.code, from.line)
                 rawDepartures = rawDeps
                 _departures.value = rawDeps.withTranslatedNames()
                 _boardError.value = null
@@ -320,11 +320,16 @@ class MumbaiLocalViewModel : ViewModel() {
             val zBase = java.time.Instant.ofEpochMilli(base).atZone(java.time.ZoneId.of("Asia/Kolkata"))
             val dayIdx = zBase.dayOfWeek.value - 1                                // Mon=0
             val labels = listOf("M", "T", "W", "Th", "F", "Sa", "Su")
+            // The service lists every train reaching the destination, boarding anywhere (Borivali → Vashi
+            // returns CSMT/Thane/Panvel trains). Keep only trains that board at FROM and alight at TO.
+            val fromCodes = (com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code].orEmpty() + from.code).map { it.uppercase() }.toSet()
+            val toCodes   = (com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code].orEmpty() + to.code).map { it.uppercase() }.toSet()
             val rows = trains.mapNotNull { t ->
                 if (!(t.number.length == 5 && t.number.startsWith("9"))) return@mapNotNull null      // locals only
+                if (t.sourceCode.isNotBlank() && t.sourceCode.uppercase() !in fromCodes) return@mapNotNull null
+                if (t.destinationCode.isNotBlank() && t.destinationCode.uppercase() !in toCodes) return@mapNotNull null
                 val dep = hhmm(t.departureTime) ?: return@mapNotNull null
                 val ahead = (dep - start + 1440) % 1440
-                if (ahead > 180) return@mapNotNull null
                 val runDays = if (t.runsOn.isEmpty()) emptyList() else labels.map { it in t.runsOn }
                 if (runDays.size == 7 && !runDays[dayIdx]) return@mapNotNull null
                 val arr = hhmm(t.arrivalTime)
@@ -336,7 +341,7 @@ class MumbaiLocalViewModel : ViewModel() {
                 LocalTrainRow(t.number, t.name, t.departureTime, t.arrivalTime, ahead, dep < start, dur,
                     lv?.platformText ?: "", lv?.delayMinutes ?: 0, lv != null && _pickedTime.value == null && lv.delayMinutes != null,
                     spd, "AC " in nameU || nameU.startsWith("AC"), runDays, fc, tc,
-                    t.destination.ifBlank { to.name })
+                    t.terminus.ifBlank { t.destination.ifBlank { to.name } })
             }.distinctBy { it.number }
             _betweenAll.value = rows
             _speedsPresent.value = rows.map { it.speed }.toSet()

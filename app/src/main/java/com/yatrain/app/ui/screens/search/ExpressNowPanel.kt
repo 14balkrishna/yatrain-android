@@ -274,6 +274,8 @@ private fun ExpressCard(d: ExpressDeparture, at: StationInfo, lang: String, onTa
             }
             Text(if (d.name.isBlank()) d.number else "${d.number} · ${TrainNameL10n.name(d.name, lang)}", fontSize = 12.sp, color = Color(0xFF4B5563),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Express trains run for hours before reaching this station: always look them up.
+            TrainNowLine(d.number, d.name.ifBlank { d.number }, if (d.tomorrow) Int.MAX_VALUE else d.minutes, maxAheadMins = 24 * 60)
         }
         FavouriteHeartButton(d.number) {
             FavouriteTrain(d.number, d.name.ifBlank { d.number }, at.code, at.name, d.toCode, d.place, d.time, "", d.runningDays)

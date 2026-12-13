@@ -26,10 +26,14 @@ private enum class FareClass { SECOND, FIRST, AC }
 fun MlFareCard(
     from: MlStation,
     to:   MlStation,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Real rail distance of the journey (e.g. via Dadar and Kurla); null = straight along one line. */
+    distanceKm: Double? = null
 ) {
     val s      = LocalStrings.current
-    val result = remember(from.code, to.code) { calculateMlFare(from, to) } ?: return
+    val result = remember(from.code, to.code, distanceKm) {
+        distanceKm?.takeIf { it > 0.0 }?.let { calculateMlFareByDistance(from, to, it) } ?: calculateMlFare(from, to)
+    } ?: return
 
     var selected by remember { mutableStateOf(FareClass.SECOND) }
 

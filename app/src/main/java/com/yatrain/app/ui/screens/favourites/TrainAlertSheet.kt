@@ -323,7 +323,8 @@ private fun AlertForm(
     }
     Section(tr("fav.how_early")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TrainFavouritesStore.leadOptions.forEach { m ->
+            // Alerts saved before the options changed (e.g. 45 or 60 min) still show as selected.
+            (TrainFavouritesStore.leadOptions + a.leadMinutes).distinct().sorted().forEach { m ->
                 ChoiceChip(trf("fav.min_before", m), a.leadMinutes == m, Modifier.weight(1f)) { set(a.copy(leadMinutes = m)) }
             }
         }

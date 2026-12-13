@@ -263,7 +263,8 @@ data class BetweenTrain(
     val departureTime: String = "",   // HH:mm, normalised from dot/colon separator
     val arrivalTime: String = "",     // HH:mm
     val duration: String = "",
-    val runsOn: List<String> = emptyList()  // e.g. ["M","W","F"]  — active days only
+    val runsOn: List<String> = emptyList(),  // e.g. ["M","W","F"]  — active days only
+    val terminus: String = ""                 // where the train ends its run (may differ from destination)
 )
 
 // ── API Response wrapper ──────────────────────────────────────────────────────

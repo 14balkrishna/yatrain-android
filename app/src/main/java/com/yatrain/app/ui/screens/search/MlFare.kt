@@ -153,6 +153,13 @@ fun calculateMlFareByDistance(from: MlStation, to: MlStation, totalDistKm: Doubl
     return MlFareResult(totalDistKm, cidco, slab.second, slab.first, slab.ac)
 }
 
+/** Rail distance actually travelled on a journey: the sum of its train legs (changes included). */
+fun MlRouteOption.railKm(): Double = legs.sumOf { legDistanceKm(it.fromCode, it.toCode, it.line) }
+
+/** Fare for a planned journey, charged on the distance really travelled, not the straight line. */
+fun MlRouteOption.fare(): MlFareResult? =
+    railKm().takeIf { it > 0.0 }?.let { calculateMlFareByDistance(from, to, it) } ?: calculateMlFare(from, to)
+
 /** Returns all station names between two codes on a line, including origin and destination. */
 fun stationsBetween(fromCode: String, toCode: String, line: MlLine): List<String> {
     val order = when (line) {
