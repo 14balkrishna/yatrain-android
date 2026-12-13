@@ -199,7 +199,7 @@ private fun JourneySummaryCard(route: MlRouteOption, distKm: Double, lang: Strin
     val estimated = legs.any { it.trainNumber == null }
     val lastLeg   = legs.lastOrNull()
     val arrival   = lastLeg?.let { (if (estimated) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(it.arrivalMins + (it.delayMinutes ?: 0), lang) } ?: "--"
-    val duration  = route.totalMins + (lastLeg?.delayMinutes ?: 0)
+    val duration  = route.totalMins                      // a running delay shifts departure and arrival alike
     val hops      = legs.sumOf { legStations(it).size - 1 }
     val via       = route.interchanges().joinToString(", ") { StationNameL10n.name(it, lang) }
     val changes   = when (route.interchangeCount) {
@@ -363,7 +363,7 @@ private fun LegView(
         Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 LinePill(leg.line, s, vertical = 3)
-                Text(trf("ml.r.towards", sn(legTowards(leg.fromCode, leg.toCode, leg.line))),
+                Text(trf("ml.r.towards", sn(leg.terminus?.takeIf { it.isNotBlank() } ?: legTowards(leg.fromCode, leg.toCode, leg.line))),   // the train's own terminus when known
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RdZinc700,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 leg.isFast?.let { fast ->
