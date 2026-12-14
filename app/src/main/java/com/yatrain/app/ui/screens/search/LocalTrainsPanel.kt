@@ -231,7 +231,7 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(if (r.arrival.isBlank()) "—" else r.arrival.to12Hour(), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
-                        Text(StationNameL10n.name(to.name, lang), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Zinc500, maxLines = 1)
+                        Text(StationNameL10n.name(r.changeAt ?: to.name, lang), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Zinc500, maxLines = 1)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -243,7 +243,8 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
                     if (r.delay > 0) Badge("+" + trf("ml.r.min", r.delay), Red)
                     LiveOrTimetable(r.live)
                 }
-                Text("${r.number} · " + trf("bw.towards", StationNameL10n.name(StationNameL10n.display(r.terminus), lang)),
+                Text("${r.number} · " + (r.changeAt?.let { trf("bw.first_leg", StationNameL10n.name(it, lang)) }
+                        ?: trf("bw.towards", StationNameL10n.name(StationNameL10n.display(r.terminus), lang))),
                     fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TrainNowLine(r.number, r.name.ifBlank { "Local ${r.number}" }, if (r.tomorrow) Int.MAX_VALUE else r.minutes,
                     atCodes = railCodes(r.fromCode), atMs = nextAtMs(r.departure, r.tomorrow))

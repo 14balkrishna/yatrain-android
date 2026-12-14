@@ -1582,6 +1582,8 @@ private fun MumbaiLocalDepartureSection(
                 // Build the route option directly from the already-resolved fromStation/toStation so
                 // the live code stored in row.toCode doesn't cause a lookup miss in toRouteOption.
                 val openRow = openRow@{ row: LocalTrainRow ->
+                    // A train for the first leg of a journey with changes: open the whole journey.
+                    if (row.changeAt != null) { routeOptions.firstOrNull()?.let { onSelectRoute(it) }; return@openRow }
                     val p = row.departure.replace(".", ":").split(":")
                     val depMins = ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0)
                     // Travel time: the train's own timetable, else the offline pattern; if neither is

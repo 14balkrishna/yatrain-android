@@ -189,6 +189,85 @@ object MumbaiLocalNetwork {
         return ids.filter { it != station.id }.mapNotNull { byId[it]?.codes?.get(line) }.distinct()
     }
 
+    // ── Journey planner (port of iOS MumbaiJourneyPlanner / the map's planner) ──────────────
+    // Graph = each run's stations in order; ride = km × 1.15 ÷ 42 km/h + 0.5 min dwell;
+    // a change costs 3 min walk + 5 min wait. Options: fastest, fewest changes (+45 min each),
+    // and one avoiding the fastest route's interchanges; ranked by time + 4 min per change.
+
+    /** One leg of a journey: [stops] are station ids from boarding to alighting, all on [line]. */
+    data class NetLeg(val line: NetLine, val stops: List<String>) {
+        val from: NetStation get() = byId.getValue(stops.first())
+        val to: NetStation get() = byId.getValue(stops.last())
+        /** This leg's railway codes on its own line (Dadar on Central = DR, on Western = DDR). */
+        val fromCode: String? get() = from.codes[line]
+        val toCode: String? get() = to.codes[line]
+    }
+
+    private data class Edge(val to: String, val line: NetLine)
+    private val adj: Map<String, List<Edge>> by lazy {
+        val a = mutableMapOf<String, MutableList<Edge>>()
+        for (run in routes) for (i in 0 until run.stops.size - 1) {
+            val x = run.stops[i]; val y = run.stops[i + 1]
+            a.getOrPut(x) { mutableListOf() } += Edge(y, run.line)
+            a.getOrPut(y) { mutableListOf() } += Edge(x, run.line)
+        }
+        a
+    }
+    private fun linesAt(id: String) = adj[id].orEmpty().map { it.line }.toSet()
+    private fun edgeMin(a: String, b: String): Double {
+        val x = byId[a] ?: return 0.5; val y = byId[b] ?: return 0.5
+        return x.km(y.lat, y.lng) * 1.15 / 42.0 * 60 + 0.5
+    }
+
+    private fun search(from: String, to: String, changePenalty: Double = 0.0, avoid: Set<String> = emptySet()): List<NetLeg>? {
+        data class Key(val s: String, val l: NetLine)
+        val dist = HashMap<Key, Double>(); val prev = HashMap<Key, Pair<Key, Boolean>>()   // (previous, isRide)
+        val open = java.util.PriorityQueue<Pair<Double, Key>>(compareBy { it.first })
+        for (l in linesAt(from)) { val k = Key(from, l); dist[k] = 0.0; open += 0.0 to k }
+        var end: Key? = null
+        while (open.isNotEmpty()) {
+            val (d, k) = open.poll()
+            if (d > (dist[k] ?: Double.MAX_VALUE)) continue
+            if (k.s == to) { end = k; break }
+            for (e in adj[k.s].orEmpty()) if (e.line == k.l) {
+                val nk = Key(e.to, k.l); val nd = d + edgeMin(k.s, e.to)
+                if (nd < (dist[nk] ?: Double.MAX_VALUE)) { dist[nk] = nd; prev[nk] = k to true; open += nd to nk }
+            }
+            if (k.s != from) for (l2 in linesAt(k.s)) if (l2 != k.l) {
+                val nk = Key(k.s, l2); val nd = d + 3 + 5 + changePenalty + if (k.s in avoid) 30 else 0
+                if (nd < (dist[nk] ?: Double.MAX_VALUE)) { dist[nk] = nd; prev[nk] = k to false; open += nd to nk }
+            }
+        }
+        var k = end ?: return null
+        val steps = mutableListOf<Triple<Key, Key, Boolean>>()          // (from, to, isRide)
+        while (true) { val (p, ride) = prev[k] ?: break; steps += Triple(p, k, ride); k = p }
+        steps.reverse()
+        val legs = mutableListOf<NetLeg>(); var cur: MutableList<String>? = null; var line: NetLine? = null
+        for ((a, b, ride) in steps) {
+            if (!ride) { cur?.let { legs += NetLeg(line!!, it) }; cur = null; continue }
+            if (cur == null) { cur = mutableListOf(a.s); line = b.l }
+            cur += b.s
+        }
+        cur?.let { legs += NetLeg(line!!, it) }
+        return legs.ifEmpty { null }
+    }
+
+    private fun estMin(legs: List<NetLeg>): Double =
+        legs.sumOf { l -> l.stops.zipWithNext().sumOf { (a, b) -> edgeMin(a, b) } } + 5.0 * legs.size + 3.0 * (legs.size - 1)
+
+    /** Up to three journeys from [fromId] to [toId], best first (same rules as iOS and the map). */
+    fun plan(fromId: String, toId: String): List<List<NetLeg>> {
+        if (fromId == toId || byId[fromId] == null || byId[toId] == null) return emptyList()
+        val out = mutableListOf<List<NetLeg>>()
+        fun sig(p: List<NetLeg>) = p.joinToString("/") { "${it.line}:${it.stops.first()}>${it.stops.last()}" }
+        fun add(p: List<NetLeg>?) { if (p != null && out.none { sig(it) == sig(p) }) out += p }
+        val fastest = search(fromId, toId)
+        add(fastest)
+        add(search(fromId, toId, changePenalty = 45.0))
+        if (fastest != null && fastest.size > 1) add(search(fromId, toId, avoid = fastest.drop(1).map { it.stops.first() }.toSet()))
+        return out.sortedBy { estMin(it) + (it.size - 1) * 4 }
+    }
+
     /** Probe codes for a station's railway [code] (every line that station uses that code on). */
     fun boardProbeCodes(code: String): List<String> {
         val st = stations.firstOrNull { code.uppercase() in it.codes.values } ?: return emptyList()

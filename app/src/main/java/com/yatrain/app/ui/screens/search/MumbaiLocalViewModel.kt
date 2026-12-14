@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yatrain.app.i18n.MlKitTranslator
 import com.yatrain.app.services.local.RailRadarBoard
+import com.yatrain.app.services.local.MumbaiLocalNetwork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -352,10 +353,19 @@ class MumbaiLocalViewModel : ViewModel() {
         betweenJob?.cancel()
         betweenJob = viewModelScope.launch {
             _betweenLoading.value = true
-            val fc = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code]?.firstOrNull() ?: from.code
-            val tc = com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code]?.firstOrNull() ?: to.code
-            val rrFrom = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] ?: listOf(from.code)
-            val rrTo   = com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code] ?: listOf(to.code)
+            _betweenAll.value = emptyList(); regroup()
+            // As on iOS: plan the journey over the line network. When it needs a change (Dadar → Vashi:
+            // Central to Kurla, then Harbour), list the trains for the first leg only, on that leg's line.
+            val leg = run {
+                val a = netStationFor(from) ?: return@run null; val b = netStationFor(to) ?: return@run null
+                MumbaiLocalNetwork.plan(a.id, b.id).firstOrNull()?.takeIf { it.size > 1 }?.first()
+                    ?.takeIf { it.fromCode != null && it.toCode != null }
+            }
+            val changeAt = leg?.to?.name
+            val fc = leg?.fromCode ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code]?.firstOrNull() ?: from.code
+            val tc = leg?.toCode ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code]?.firstOrNull() ?: to.code
+            val rrFrom = leg?.let { listOf(fc) } ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] ?: listOf(from.code)
+            val rrTo   = leg?.let { listOf(tc) } ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code] ?: listOf(to.code)
             // RailRadar's between-stations timetable is boarding-station exact; IRCTC only as a fallback.
             val rrD   = async { runCatching { RailRadarBoard.between(rrFrom, rrTo) }.getOrDefault(emptyList()) }
             val liveD = async { runCatching { RailRadarBoard.fetch(from.code, from.line) }.getOrDefault(emptyList()) }
@@ -369,8 +379,10 @@ class MumbaiLocalViewModel : ViewModel() {
             val labels = listOf("M", "T", "W", "Th", "F", "Sa", "Su")
             // The service lists every train reaching the destination, boarding anywhere (Borivali → Vashi
             // returns CSMT/Thane/Panvel trains). Keep only trains that board at FROM and alight at TO.
-            val fromCodes = (com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code].orEmpty() + from.code).map { it.uppercase() }.toSet()
-            val toCodes   = (com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code].orEmpty() + to.code).map { it.uppercase() }.toSet()
+            val fromCodes = (leg?.from?.codes?.values?.toList()
+                ?: (com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code].orEmpty() + from.code)).map { it.uppercase() }.toSet()
+            val toCodes   = (leg?.to?.codes?.values?.toList()
+                ?: (com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code].orEmpty() + to.code)).map { it.uppercase() }.toSet()
             val rows = trains.mapNotNull { t ->
                 if (!(t.number.length == 5 && t.number.startsWith("9"))) return@mapNotNull null      // locals only
                 if (t.sourceCode.isNotBlank() && t.sourceCode.uppercase() !in fromCodes) return@mapNotNull null
@@ -388,7 +400,7 @@ class MumbaiLocalViewModel : ViewModel() {
                 LocalTrainRow(t.number, t.name, t.departureTime, t.arrivalTime, ahead, dep < start, dur,
                     lv?.platformText ?: "", lv?.delayMinutes ?: 0, lv != null && _pickedTime.value == null && lv.delayMinutes != null,
                     spd, "AC " in nameU || nameU.startsWith("AC"), runDays, fc, tc,
-                    t.terminus.ifBlank { t.destination.ifBlank { to.name } })
+                    t.terminus.ifBlank { t.destination.ifBlank { changeAt ?: to.name } }, changeAt)
             }.distinctBy { it.number }
             _betweenAll.value = rows
             _speedsPresent.value = rows.map { it.speed }.toSet()
@@ -504,4 +516,11 @@ data class LocalTrainRow(
     val fromCode: String,
     val toCode: String,
     val terminus: String,
+    /** Set when the journey needs a change: the first leg ends here (the row's times are that leg's). */
+    val changeAt: String? = null,
 )
+
+/** The network station for an app station (its railway code first, then its name). */
+internal fun netStationFor(s: MlStation): com.yatrain.app.services.local.NetStation? =
+    com.yatrain.app.services.local.RailRadarCodes.forAppStation[s.code].orEmpty()
+        .firstNotNullOfOrNull { MumbaiLocalNetwork.find(it) } ?: MumbaiLocalNetwork.find(s.name)
