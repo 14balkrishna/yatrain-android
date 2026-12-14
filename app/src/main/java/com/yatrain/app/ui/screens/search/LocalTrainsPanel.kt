@@ -63,12 +63,6 @@ private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
 
 fun speedColor(s: BwSpeed) = when (s) { BwSpeed.FAST -> Color(0xFFE4572E); BwSpeed.SLOW -> Color(0xFF15803D); BwSpeed.SEMI -> Color(0xFFD97706); BwSpeed.ALL -> Navy }
 
-private fun String.to12Hour(): String {
-    val parts = replace(".", ":").split(":")
-    val h = (parts.getOrNull(0)?.toIntOrNull() ?: return this) % 24
-    val m = parts.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0
-    return minsTo12h(h * 60 + m)
-}
 
 
 /** List (default) vs LED indicator board, remembered across launches. */
@@ -251,7 +245,8 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
                 }
                 Text("${r.number} · " + trf("bw.towards", StationNameL10n.name(StationNameL10n.display(r.terminus), lang)),
                     fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TrainNowLine(r.number, r.name.ifBlank { "Local ${r.number}" }, if (r.tomorrow) Int.MAX_VALUE else r.minutes)
+                TrainNowLine(r.number, r.name.ifBlank { "Local ${r.number}" }, if (r.tomorrow) Int.MAX_VALUE else r.minutes,
+                    atCodes = railCodes(r.fromCode), atMs = nextAtMs(r.departure, r.tomorrow))
             }
             FavouriteHeartButton(r.number) {
                 FavouriteTrain(r.number, r.name.ifBlank { "Local ${r.number}" }, r.fromCode, from.name, r.toCode, to.name,
@@ -419,7 +414,8 @@ private fun StationDepartureCard(
             }
         }
 
-        d.trainNumber?.let { no -> TrainNowLine(no, d.trainName?.takeIf { it.isNotBlank() } ?: "Local $no", ahead) }
+        d.trainNumber?.let { no -> TrainNowLine(no, d.trainName?.takeIf { it.isNotBlank() } ?: "Local $no", ahead,
+            atCodes = railCodes(fromCode), atMs = d.expectedAtMs) }
 
         // ── Timetable position estimate (labelled as such) ───────────────────
         if (currentStation != null) {
@@ -509,16 +505,35 @@ private fun StationDepartureCard(
 
 // ── "<Train> is currently at <Station>" — live position line shared by every train card ──
 
+/** Railway codes for an app station code ("GHSL" → ["GNSL"]); unknown codes are kept as they are. */
+fun railCodes(code: String): List<String> =
+    com.yatrain.app.services.local.RailRadarCodes.forAppStation[code] ?: listOf(code)
+
+/** Next time [hhmm] (IST) comes round — tomorrow if [tomorrow] — in epoch ms; null if unreadable. */
+fun nextAtMs(hhmm: String, tomorrow: Boolean): Long? {
+    val p = hhmm.replace(".", ":").split(":"); if (p.size < 2) return null
+    val h = p[0].trim().toIntOrNull() ?: return null; val m = p[1].take(2).toIntOrNull() ?: return null
+    val ist = java.time.ZoneId.of("Asia/Kolkata")
+    var t = java.time.ZonedDateTime.now(ist).toLocalDate().atStartOfDay(ist).plusMinutes((h % 24) * 60L + m)
+    if (tomorrow) t = t.plusDays(1)
+    return t.toInstant().toEpochMilli()
+}
+
 /**
  * Live position of train [number] from RailRadar, refreshed every minute while the card is on screen.
  * Trains leaving more than [maxAheadMins] from now can't be running yet, so they aren't looked up.
  */
 @Composable
-fun TrainNowLine(number: String, fallbackName: String, minsAway: Int?, maxAheadMins: Int = 150) {
+fun TrainNowLine(number: String, fallbackName: String, minsAway: Int?, maxAheadMins: Int = 150,
+                 atCodes: List<String> = emptyList(), atMs: Long? = null) {
     val lang = LocalStrings.current.langCode
     val positions by TrainPositions.positions.collectAsState()
     val lookUp = minsAway == null || minsAway <= maxAheadMins
-    if (lookUp) LaunchedEffect(number) { while (true) { TrainPositions.refresh(number); delay(60_000) } }
+    // Not placed yet → look again in 20 s; otherwise once a minute.
+    if (lookUp) LaunchedEffect(number) { while (true) {
+        TrainPositions.refresh(number, atCodes, atMs)
+        delay(if (TrainPositions.positions.value[number]?.state == TrainPositions.State.UNKNOWN) 20_000 else 60_000)
+    } }
     val p = positions[number]
     val name = TrainNameL10n.name((p?.trainName?.takeIf { it.isNotBlank() } ?: fallbackName).trim(), lang)
     val station = p?.let { StationNameL10n.name(StationNameL10n.display(it.stationName), lang, it.stationCode.ifBlank { null }) }
@@ -526,6 +541,9 @@ fun TrainNowLine(number: String, fallbackName: String, minsAway: Int?, maxAheadM
         !lookUp -> AndroidExtraStrings.f("not_running_yet", lang, name) to Zinc500
         p == null -> AndroidExtraStrings.f("locating", lang, name) to Zinc500
         p.state == TrainPositions.State.UNKNOWN -> AndroidExtraStrings.f("no_live_loc", lang, name) to Zinc500
+        // No live feed: where the timetable puts it.
+        p.estimated && p.state == TrainPositions.State.NOT_STARTED -> AndroidExtraStrings.f("not_running_yet", lang, name) to Zinc500
+        p.estimated -> AndroidExtraStrings.f("now_est", lang, name, station!!) to Zinc600
         p.state == TrainPositions.State.COMPLETED -> AndroidExtraStrings.f("now_reached", lang, name, station!!) to Zinc600
         p.state == TrainPositions.State.NOT_STARTED ->
             (AndroidExtraStrings.f("now_at", lang, name, station!!) + " · " + AndroidExtraStrings.t("yet_to_start", lang)) to Zinc600

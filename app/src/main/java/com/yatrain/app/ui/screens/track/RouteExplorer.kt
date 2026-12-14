@@ -12,6 +12,8 @@
 
 package com.yatrain.app.ui.screens.track
 
+import com.yatrain.app.ui.screens.search.to12Hour
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -313,7 +315,7 @@ private fun StationRouteRow(
         Column(Modifier.padding(top = 10.dp), horizontalAlignment = Alignment.End) {
             val sched = s.scheduledArrival.takeIf { it != "—" } ?: s.scheduledDeparture
             if (sched != "—") Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (s.delayMinutes > 0 && s.expectedArrival != "—") s.expectedArrival else sched, fontSize = 13.sp,
+                Text((if (s.delayMinutes > 0 && s.expectedArrival != "—") s.expectedArrival else sched).to12Hour(), fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold, color = if (passed) Zinc400 else Navy)
                 if (s.delayMinutes > 0 && !s.synthetic) {
                     Spacer(Modifier.width(4.dp))
@@ -389,6 +391,9 @@ fun RouteJumpButton(listState: LazyListState, state: RouteExplorerState, lang: S
     val curPos = topKey?.let { stationKeys.indexOf(it) } ?: -1
     val atEnd = curPos >= 0 && curPos + 10 >= stationKeys.lastIndex
     Box(modifier.size(56.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(Orange).clickable {
+        // ↑ goes to the top of the screen, as iOS does. A long animated scroll to a computed route row
+        // landed short and could bounce back down while rows above were still being measured.
+        if (atEnd) { scope.launch { listState.scrollToItem(0) }; return@clickable }
         val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == topKey } ?: return@clickable
         val fromItem = keys.indexOf(topKey)
         val targetKey = if (atEnd) stationKeys.first() else stationKeys[minOf(curPos + 10, stationKeys.lastIndex)]

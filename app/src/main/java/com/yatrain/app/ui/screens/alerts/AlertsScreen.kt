@@ -1,5 +1,7 @@
 package com.yatrain.app.ui.screens.alerts
 
+import com.yatrain.app.ui.screens.search.to12Hour
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -487,7 +489,7 @@ private fun FavouriteTrainRow(fav: FavouriteTrain, onTrack: () -> Unit) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (fav.departure.isNotBlank()) {
-                    Text("${fav.departure} dep", fontSize = 11.sp, color = AppMuted)
+                    Text("${fav.departure.to12Hour()} dep", fontSize = 11.sp, color = AppMuted)
                 }
             }
             IconButton(onClick = onTrack, modifier = Modifier.size(32.dp)) {

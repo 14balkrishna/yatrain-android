@@ -19,6 +19,18 @@ fun minsTo12h(totalMins: Int): String {
     return "$h12:${m.toString().padStart(2, '0')}$suffix"
 }
 
+// No character class starts with ":" — Android's ICU regex reads "[:" as a POSIX property and throws.
+// Not followed by A/P/AM/PM: those are already 12-hour ("8:42A" must not become "8:42AA").
+private val HHMM = Regex("(?<![0-9.\\:])([0-9]{1,2})[.\\:]([0-9]{2})(?![0-9.\\:]|\\s?[AaPp])")
+
+/** Every 24-hour "HH:mm" (or "HH.mm") in this text as the app's 12-hour style ("23:05" → "11:05P").
+ *  Anything else ("—", "Last", "+5 min") is left as it is. */
+fun String.to12Hour(): String =
+    HHMM.replace(this) { m ->
+        val h = m.groupValues[1].toInt(); val mm = m.groupValues[2].toInt()
+        if (h > 24 || mm > 59) m.value else minsTo12h((h % 24) * 60 + mm)
+    }
+
 data class MlStation(
     val code: String,
     val name: String,

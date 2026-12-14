@@ -6,6 +6,8 @@
 
 package com.yatrain.app.ui.screens.track
 
+import com.yatrain.app.ui.screens.search.to12Hour
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -118,7 +120,7 @@ fun LiveRunningCard(train: LiveTrain, lang: String, modifier: Modifier = Modifie
                     val times = if (live && exp != null && exp != sched && sched != "—")
                         "$sched → $exp" + (if (n.delayMinutes > 0) " · +" + f("ml.r.min", n.delayMinutes) else "")
                         else if (sched == "—") (n.expectedArrival.takeIf { LiveRun.date(it) != null } ?: "—") else sched
-                    Text(times, fontSize = 12.sp, color = Zinc600, modifier = Modifier.weight(1f))
+                    Text(times.to12Hour(), fontSize = 12.sp, color = Zinc600, modifier = Modifier.weight(1f))
                     LiveRun.predictedArrival(n)?.let { arr ->
                         val secs = (arr - now) / 1000
                         Text(if (secs > 0) f("live.in", LiveRun.mmss(secs)) else t("live.due_now"),
@@ -184,7 +186,7 @@ private fun InfoRow(label: String, value: String, trailing: String?) {
     Row(verticalAlignment = Alignment.Bottom) {
         Text(label, fontSize = 11.sp, color = Zinc500, modifier = Modifier.width(96.dp))
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Navy, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        trailing?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Zinc600) }
+        trailing?.let { Text(it.to12Hour(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Zinc600) }
     }
 }
 
@@ -227,7 +229,7 @@ private fun PickerRow(s: LiveStation, lang: String, detail: String, onClick: () 
             Text(StationNameL10n.name(StationNameL10n.display(s.name), lang, s.code), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Navy)
             Text(s.code, fontSize = 11.sp, color = Zinc400)
         }
-        Text(detail, fontSize = 12.sp, color = Zinc500)
+        Text(detail.to12Hour(), fontSize = 12.sp, color = Zinc500)
     }
     HorizontalDivider(color = Color(0xFFF1F3F6))
 }

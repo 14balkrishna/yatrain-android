@@ -70,3 +70,9 @@
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.ads.** { *; }
 -dontwarn com.google.android.gms.ads.**
+
+# Gson TypeToken: R8 full mode strips the generic type from anonymous `object : TypeToken<List<X>>() {}`
+# subclasses even with -keepattributes Signature, which crashed release builds (station alerts,
+# saved lists) with "TypeToken must be created with a type argument". Gson's recommended rules:
+-keep,allowobfuscation,allowshrinking class com.google.gson.reflect.TypeToken
+-keep,allowobfuscation,allowshrinking class * extends com.google.gson.reflect.TypeToken

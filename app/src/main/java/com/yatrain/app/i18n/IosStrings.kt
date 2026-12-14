@@ -269,6 +269,7 @@ object IosStrings {
         "ex.title" to "EXPRESS TRAINS NEAR YOU",
         "ex.placeholder" to "Station or code",
         "ex.locating" to "Finding your nearest railway station…",
+        "track.loading_trains" to "Loading trains…",
         "ex.loc_off" to "Location is off — type a station in From to see its trains.",
         "ex.none" to "No express trains in the next 4 hours.",
         "bw.stops_none" to "Stop list not available for this train.",

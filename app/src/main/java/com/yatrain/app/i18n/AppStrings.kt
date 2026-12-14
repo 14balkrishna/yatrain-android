@@ -230,6 +230,7 @@ data class AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     val mlStationHint: String,
     val mlToStationHint: String,
+    val mlUseCurrentLocation: String,
     val mlBoardHeader: String,
     val mlLiveTrainsButton: String,
     val mlRefreshBtn: String,

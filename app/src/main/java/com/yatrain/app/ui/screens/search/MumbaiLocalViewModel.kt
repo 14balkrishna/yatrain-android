@@ -22,6 +22,8 @@ sealed class MlBoardLabel {
     data class Route(val fromName: String, val toName: String) : MlBoardLabel()
     data class Stale(val stationName: String) : MlBoardLabel()
     data class LoadError(val stationName: String) : MlBoardLabel()
+    /** Real timetable rebuilt from between-stations lookups (no live data). */
+    data class Timetable(val stationName: String) : MlBoardLabel()
 }
 
 class MumbaiLocalViewModel : ViewModel() {
@@ -237,13 +239,54 @@ class MumbaiLocalViewModel : ViewModel() {
                 val t = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata"))
                 _boardLabel.value = MlBoardLabel.Live(from.name, "%02d:%02d".format(t.hour, t.minute))
             } catch (e: RailRadarBoard.BoardException) {
-                _boardError.value = e.message
-                _boardLabel.value = if (_departures.value.isEmpty())
-                    MlBoardLabel.LoadError(from.name) else MlBoardLabel.Stale(from.name)
+                // RailRadar unavailable (e.g. monthly quota used up): the real timetable from
+                // between-stations lookups, as iOS does, before falling back to the generated one.
+                val tt = timetableBoard(from)
+                if (tt.isNotEmpty()) {
+                    rawDepartures = tt
+                    _departures.value = tt.withTranslatedNames()
+                    _boardError.value = null
+                    _boardLabel.value = MlBoardLabel.Timetable(from.name)
+                } else {
+                    _boardError.value = e.message
+                    _boardLabel.value = if (_departures.value.isEmpty())
+                        MlBoardLabel.LoadError(from.name) else MlBoardLabel.Stale(from.name)
+                }
             } finally {
                 _isLoadingLive.value = false
             }
         }
+    }
+
+    /** Locals leaving [from] in the next 3 hours, from the backup feed's between-stations answers. */
+    private suspend fun timetableBoard(from: MlStation): List<MlDeparture> {
+        val codes = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] ?: return emptyList()
+        val ist = java.time.ZoneId.of("Asia/Kolkata")
+        val now = java.time.ZonedDateTime.now(ist)
+        val nowMins = now.hour * 60 + now.minute
+        val fast = Regex("\\bFAST\\b", RegexOption.IGNORE_CASE); val slow = Regex("\\bSLOW\\b", RegexOption.IGNORE_CASE)
+        val ac = Regex("\\bAC\\b", RegexOption.IGNORE_CASE)
+        return codes.flatMap { code ->
+            val probes = com.yatrain.app.services.local.MumbaiLocalNetwork.boardProbeCodes(code)
+            if (probes.isEmpty()) emptyList() else api.stationBoardViaBetween(code, probes)
+        }.distinctBy { it.number }.mapNotNull { b ->
+            val n = b.number.trim()
+            if (n.length != 5 || !n.startsWith("9") || !n.all(Char::isDigit)) return@mapNotNull null   // suburban EMUs only
+            if (b.destinationCode.uppercase() in codes) return@mapNotNull null                          // ends here
+            val dep = hhmm(b.departureTime) ?: return@mapNotNull null
+            val ahead = (dep - nowMins + 1440) % 1440
+            if (ahead > 180 || !com.yatrain.app.services.runsNext(b.runsOn, b.departureTime)) return@mapNotNull null
+            MlDeparture(
+                destination = com.yatrain.app.services.local.RailRadarCodes.nameOf(b.destinationCode)
+                    .takeIf { it != b.destinationCode } ?: b.destination,
+                destinationCode = b.destinationCode,
+                departureMins = dep, platform = 0, line = from.line,
+                trainNumber = n, trainName = b.name.ifBlank { null },
+                expectedAtMs = now.plusMinutes(ahead.toLong()).withSecond(0).withNano(0).toInstant().toEpochMilli(),
+                isFast = when { fast.containsMatchIn(b.name) -> true; slow.containsMatchIn(b.name) -> false; else -> null },
+                isAc = ac.containsMatchIn(b.name)
+            )
+        }.sortedBy { it.expectedAtMs }
     }
 
     // ══ iOS parity: find trains between stations, time chip, sort, fast/slow, list view, refresh ══

@@ -159,6 +159,7 @@ val EnglishStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "Station name or code",
     mlToStationHint    = "Station name (optional)",
+    mlUseCurrentLocation = "Use current location",
     mlBoardHeader      = "LIVE TRAINS",
     mlLiveTrainsButton = "Live Trains",
     mlRefreshBtn       = "Refresh",
@@ -350,6 +351,7 @@ val HindiStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "स्टेशन का नाम या कोड",
     mlToStationHint    = "स्टेशन का नाम (वैकल्पिक)",
+    mlUseCurrentLocation = "मौजूदा लोकेशन इस्तेमाल करें",
     mlBoardHeader      = "लाइव ट्रेनें",
     mlLiveTrainsButton = "लाइव ट्रेनें",
     mlRefreshBtn       = "ताज़ा करें",
@@ -541,6 +543,7 @@ val MarathiStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "स्थानकाचे नाव किंवा कोड",
     mlToStationHint    = "स्थानकाचे नाव (पर्यायी)",
+    mlUseCurrentLocation = "सध्याचे लोकेशन वापरा",
     mlBoardHeader      = "लाइव्ह गाड्या",
     mlLiveTrainsButton = "लाइव्ह गाड्या",
     mlRefreshBtn       = "ताजे करा",
@@ -732,6 +735,7 @@ val GujaratiStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "સ્ટેશનનું નામ અથવા કોડ",
     mlToStationHint    = "સ્ટેશનનું નામ (વૈકલ્પિક)",
+    mlUseCurrentLocation = "હાલનું લોકેશન વાપરો",
     mlBoardHeader      = "લાઇવ ટ્રેનો",
     mlLiveTrainsButton = "લાઇવ ટ્રેનો",
     mlRefreshBtn       = "તાજું કરો",
@@ -923,6 +927,7 @@ val TamilStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "நிலையம் பெயர் அல்லது குறியீடு",
     mlToStationHint    = "நிலையம் பெயர் (விருப்பமானது)",
+    mlUseCurrentLocation = "தற்போதைய இருப்பிடத்தைப் பயன்படுத்து",
     mlBoardHeader      = "நேரடி ரயில்கள்",
     mlLiveTrainsButton = "நேரடி ரயில்கள்",
     mlRefreshBtn       = "புதுப்பி",
@@ -1114,6 +1119,7 @@ val TeluguStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "స్టేషన్ పేరు లేదా కోడ్",
     mlToStationHint    = "స్టేషన్ పేరు (ఐచ్ఛికం)",
+    mlUseCurrentLocation = "ప్రస్తుత లొకేషన్ ఉపయోగించండి",
     mlBoardHeader      = "లైవ్ రైళ్లు",
     mlLiveTrainsButton = "లైవ్ రైళ్లు",
     mlRefreshBtn       = "రిఫ్రెష్",
@@ -1305,6 +1311,7 @@ val KannadaStrings = AppStrings(
     // ── Mumbai Local ──────────────────────────────────────────────────────────
     mlStationHint      = "ನಿಲ್ದಾಣದ ಹೆಸರು ಅಥವಾ ಕೋಡ್",
     mlToStationHint    = "ನಿಲ್ದಾಣದ ಹೆಸರು (ಐಚ್ಛಿಕ)",
+    mlUseCurrentLocation = "ಈಗಿನ ಸ್ಥಳ ಬಳಸಿ",
     mlBoardHeader      = "ಲೈವ್ ರೈಲುಗಳು",
     mlLiveTrainsButton = "ಲೈವ್ ರೈಲುಗಳು",
     mlRefreshBtn       = "ರಿಫ್ರೆಶ್",

@@ -295,6 +295,58 @@ class TrainAPIService {
         result.sortedBy { t -> normaliseTime(if (t.departure.isNotBlank()) t.departure else t.arrival) }
     }
 
+    /**
+     * A station's departures rebuilt from between-stations lookups, for when RailRadar (over quota)
+     * and IRCTC's /station/{code}/trains (always "No trains found") both come back empty.
+     * Asks for trains from [code] toward each of [toward] and merges them by number. Each row's
+     * source/destination are the TRAIN's own ends (not the probe station), and departureTime is
+     * the time it leaves [code]. Sent 4 at a time with a pause: RapidAPI refuses ~5+ at once.
+     * Answers are kept 10 minutes. Trains ending at [code] aren't included.
+     */
+    suspend fun stationBoardViaBetween(code: String, toward: List<String>): List<BetweenTrain> {
+        val me = code.uppercase()
+        val targets = toward.map { it.uppercase() }.filter { it != me }.distinct()
+        val byNo = LinkedHashMap<String, BetweenTrain>()
+        for ((i, batch) in targets.chunked(4).withIndex()) {
+            if (i > 0) kotlinx.coroutines.delay(1_100)
+            coroutineScope {
+                batch.map { t -> async { boardBetweenRows(me, t) } }.awaitAll()
+            }.flatten().forEach { e -> if (e.number !in byNo) byNo[e.number] = e }
+        }
+        return byNo.values.sortedBy { it.departureTime }
+    }
+
+    private suspend fun boardBetweenRows(from: String, to: String): List<BetweenTrain> {
+        val key = "$from>$to"
+        BetweenCache.get(key)?.let { return it }
+        val rows = try {
+            val raw = irctcApi.getBetweenTrains(from, to)
+            if (raw.isJsonObject && raw.asJsonObject.get("success")?.let { runCatching { it.asBoolean }.getOrNull() } == false)
+                return emptyList()   // failures aren't cached, so the next refresh asks again
+            extractArray(raw, "trains", "train_list", "trainsList", "data").mapNotNull { el ->
+                if (!el.isJsonObject) return@mapNotNull null
+                val o = el.asJsonObject
+                val number = o.str("train_no", "trainNo", "number", "train_number") ?: return@mapNotNull null
+                BetweenTrain(
+                    number          = number,
+                    name            = o.str("train_name", "trainName", "name") ?: "",
+                    source          = o.str("source_stn_name", "source", "from_stn_name") ?: from,
+                    sourceCode      = o.str("source_stn_code") ?: from,
+                    destination     = o.str("dstn_stn_name", "destination", "to_stn_name") ?: to,
+                    destinationCode = o.str("dstn_stn_code") ?: to,
+                    departureTime   = normaliseTime(o.str("from_time", "departure_time", "std") ?: ""),
+                    arrivalTime     = normaliseTime(o.str("to_time", "arrival_time", "sta") ?: ""),
+                    duration        = o.str("travel_time", "duration") ?: "",
+                    runsOn          = parseRunningDays(o),
+                    terminus        = o.str("dstn_stn_name") ?: ""
+                )
+            }.filter { it.departureTime.isNotBlank() }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+          catch (_: Exception) { return emptyList() }
+        BetweenCache.put(key, rows)
+        return rows
+    }
+
     private fun parseBetweenAsStationTrain(el: JsonElement): StationTrain? {
         if (!el.isJsonObject) return null
         val obj = el.asJsonObject
@@ -408,4 +460,27 @@ class TrainAPIService {
         }
         return JsonArray()
     }
+}
+
+/** Between-stations answers kept for 10 minutes (shared by every TrainAPIService). */
+private object BetweenCache {
+    private const val TTL_MS = 10 * 60_000L
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<BetweenTrain>>>()
+    fun get(key: String): List<BetweenTrain>? =
+        map[key]?.takeIf { System.currentTimeMillis() - it.first < TTL_MS }?.second
+    fun put(key: String, rows: List<BetweenTrain>) { map[key] = System.currentTimeMillis() to rows }
+}
+
+/** Big junctions the Train tab asks toward when a station's own list is unavailable. */
+val EXPRESS_HUBS = listOf("CSMT", "LTT", "KYN", "PUNE", "NK", "RN", "ST", "ADI", "NDLS", "HWH", "MAS", "SBC")
+
+/** True when [runsOn] (labels "M","T","W","Th","F","Sa","Su") includes the day a train at [depHHMM] next leaves (IST). */
+fun runsNext(runsOn: List<String>, depHHMM: String): Boolean {
+    if (runsOn.isEmpty() || runsOn.size == 7) return true
+    val labels = listOf("M", "T", "W", "Th", "F", "Sa", "Su")
+    val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
+    val p = depHHMM.split(":"); val dep = (p.getOrNull(0)?.toIntOrNull() ?: return true) * 60 + (p.getOrNull(1)?.toIntOrNull() ?: 0)
+    var day = now.dayOfWeek.value - 1                       // Mon = 0
+    if (dep < now.hour * 60 + now.minute) day = (day + 1) % 7
+    return labels[day] in runsOn
 }

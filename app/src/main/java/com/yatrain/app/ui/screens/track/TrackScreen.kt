@@ -1,5 +1,7 @@
 package com.yatrain.app.ui.screens.track
 
+import com.yatrain.app.ui.screens.search.to12Hour
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -750,8 +752,8 @@ private fun AiJourneyCompanionCard(
                     value    = nextStation?.let { StationNameL10n.name(StationNameL10n.display(it.name), lang, it.code) } ?: "–",
                     sub      = when {
                         eta == "–"   -> null
-                        delayMin > 0 -> "$eta · +" + IosStrings.f("ml.r.min", lang, delayMin)
-                        else         -> eta
+                        delayMin > 0 -> "${eta.to12Hour()} · +" + IosStrings.f("ml.r.min", lang, delayMin)
+                        else         -> eta.to12Hour()
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -1007,7 +1009,7 @@ private fun LiveStatusCard(
                         Text(nextStation.name.orEmpty(), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppNavy)
                         Text(
                             buildString {
-                                append(nextEta)
+                                append(nextEta.to12Hour())
                                 if (delayMin > 0) append(" +${delayMin}m")
                                 append("  ·  Plt $nextPlt")
                             },
@@ -2126,13 +2128,13 @@ private fun LiveTrainRow(train: LiveTrainEntry, onTap: () -> Unit) {
             horizontalAlignment = Alignment.End
         ) {
             Text(
-                depDisplay,
+                depDisplay.to12Hour(),
                 fontSize   = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color      = AppTitle
             )
             if (showArrival) {
-                Text("arr ${train.arrival}", fontSize = 9.sp, color = AppMuted)
+                Text("arr ${train.arrival.to12Hour()}", fontSize = 9.sp, color = AppMuted)
             }
         }
     }

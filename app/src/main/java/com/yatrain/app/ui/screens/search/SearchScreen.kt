@@ -912,7 +912,7 @@ fun TabbedSearchCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        "Use current location",
+                        s.mlUseCurrentLocation,
                         fontSize   = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color      = AppNavy
@@ -1482,6 +1482,7 @@ private fun MumbaiLocalDepartureSection(
         is MlBoardLabel.Route       -> "${lbl.fromName}  →  ${lbl.toName}"
         is MlBoardLabel.Stale       -> "${lbl.stationName}  ·  ${s.mlShowingLastUpdate}"
         is MlBoardLabel.LoadError   -> "${lbl.stationName}  ·  ${s.mlCouldntLoad}"
+        is MlBoardLabel.Timetable   -> "${lbl.stationName}  ·  ${tr("bw.timetable")}"
     }
 
     Column(modifier = Modifier.padding(horizontal = 18.dp)) {

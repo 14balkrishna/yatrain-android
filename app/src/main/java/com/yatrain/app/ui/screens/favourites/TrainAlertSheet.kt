@@ -6,6 +6,8 @@
 
 package com.yatrain.app.ui.screens.favourites
 
+import com.yatrain.app.ui.screens.search.to12Hour
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -84,7 +86,7 @@ internal object TrainAlertText {
         d.format(DateTimeFormatter.ofPattern("EEE d MMM yyyy", locale(lang)))
 
     fun dateTime(z: ZonedDateTime, lang: String): String =
-        z.format(DateTimeFormatter.ofPattern("EEE d MMM HH:mm", locale(lang)))
+        z.format(DateTimeFormatter.ofPattern("EEE d MMM HH:mm", locale(lang))).to12Hour()
 
     fun station(name: String, code: String, lang: String) = StationNameL10n.name(StationNameL10n.display(name), lang, code)
 
@@ -238,7 +240,7 @@ private fun TrainHeader(train: FavouriteTrain, lang: String) {
             Text("${TrainAlertText.station(train.fromName, train.fromCode, lang)} → ${TrainAlertText.station(train.toName, train.toCode, lang)}",
                 fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(listOf(train.departure, train.arrival).filter { it.isNotBlank() }.joinToString(" → "),
+                Text(listOf(train.departure, train.arrival).filter { it.isNotBlank() }.joinToString(" → ").to12Hour(),
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Navy)
                 if (train.runningDays.size == 7) {
                     Spacer(Modifier.width(6.dp))

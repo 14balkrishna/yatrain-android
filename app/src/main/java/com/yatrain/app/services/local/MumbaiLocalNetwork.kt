@@ -168,4 +168,30 @@ object MumbaiLocalNetwork {
     }
 
     fun nearest(lat: Double, lng: Double): NetStation? = stations.minByOrNull { it.km(lat, lng) }
+
+    /**
+     * Stations to ask "trains between here and there" toward, when a station's own departures list
+     * is unavailable: the next stop each way, both ends of every run of [line] through it, and the
+     * big interchanges on those runs. Returned as that line's station codes, without the station itself.
+     */
+    fun boardProbeCodes(station: NetStation, line: NetLine): List<String> {
+        val hubs = setOf("dadar", "kurla", "thane", "kalyan", "andheri", "borivali",
+                         "bandra", "vashi", "panvel", "virar", "csmt", "churchgate", "wadala")
+        val ids = mutableListOf<String>()
+        for (run in routes) {
+            if (run.line != line) continue
+            val i = run.stops.indexOf(station.id); if (i < 0) continue
+            if (i > 0) ids += run.stops[i - 1]
+            if (i + 1 < run.stops.size) ids += run.stops[i + 1]
+            ids += run.stops.first(); ids += run.stops.last()
+            ids += run.stops.filter { it in hubs }
+        }
+        return ids.filter { it != station.id }.mapNotNull { byId[it]?.codes?.get(line) }.distinct()
+    }
+
+    /** Probe codes for a station's railway [code] (every line that station uses that code on). */
+    fun boardProbeCodes(code: String): List<String> {
+        val st = stations.firstOrNull { code.uppercase() in it.codes.values } ?: return emptyList()
+        return st.lines.filter { st.codes[it] == code.uppercase() }.flatMap { boardProbeCodes(st, it) }.distinct()
+    }
 }
