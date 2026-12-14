@@ -135,27 +135,21 @@ object RailRadarLive {
 
     suspend fun fetch(no: String): LiveTrain? = withContext(Dispatchers.IO) {
         runCatching {
-            val c = URL("$BASE/trains/$no/live").openConnection() as HttpURLConnection
-            try {
-                c.connectTimeout = 10_000; c.readTimeout = 15_000
-                c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
-                c.setRequestProperty("Accept", "application/json")
-                if (c.responseCode !in 200..299) return@runCatching null
-                parse(no, c.inputStream.bufferedReader().use { it.readText() })
-            } finally { c.disconnect() }
+            val r = RailRadarGate.get("/v1/trains/$no/live")
+            run {
+                if (r.status !in 200..299) return@runCatching null
+                parse(no, r.body)
+            }
         }.getOrNull()
     }
 
     /** GET /v1/stations/{code}/live?hours=4 → train number → (platform, live delay or null). */
     suspend fun board(code: String): Map<String, Pair<String, Int?>> = withContext(Dispatchers.IO) {
         runCatching {
-            val c = URL("$BASE/stations/$code/live?hours=4").openConnection() as HttpURLConnection
-            try {
-                c.connectTimeout = 10_000; c.readTimeout = 15_000
-                c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
-                c.setRequestProperty("Accept", "application/json")
-                if (c.responseCode !in 200..299) return@runCatching emptyMap()
-                val root = JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
+            val r = RailRadarGate.get("/v1/stations/$code/live?hours=4")
+            run {
+                if (r.status !in 200..299) return@runCatching emptyMap()
+                val root = JsonParser.parseString(r.body).asJsonObject
                 val d = root.obj("data") ?: root
                 val out = mutableMapOf<String, Pair<String, Int?>>()
                 d.arr("trains")?.forEach { el ->
@@ -167,20 +161,17 @@ object RailRadarLive {
                     out[no] = pf to delay
                 }
                 out
-            } finally { c.disconnect() }
+            }
         }.getOrDefault(emptyMap())
     }
 
     /** GET /v1/stations/{code}/trains — every train halting at the station (timetable), as iOS's fallback. */
     suspend fun stationTrains(code: String): List<com.yatrain.app.models.StationTrain> = withContext(Dispatchers.IO) {
         runCatching {
-            val c = URL("$BASE/stations/$code/trains").openConnection() as HttpURLConnection
-            try {
-                c.connectTimeout = 10_000; c.readTimeout = 15_000
-                c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
-                c.setRequestProperty("Accept", "application/json")
-                if (c.responseCode !in 200..299) return@runCatching emptyList()
-                val root = JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
+            val r = RailRadarGate.get("/v1/stations/$code/trains")
+            run {
+                if (r.status !in 200..299) return@runCatching emptyList()
+                val root = JsonParser.parseString(r.body).asJsonObject
                 val d = root.obj("data") ?: root
                 d.arr("trains")?.mapNotNull { el ->
                     val row = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
@@ -196,7 +187,7 @@ object RailRadarLive {
                         originatesHere = src.str("code", "stationCode").equals(code, true),
                         terminatesHere = dst.str("code", "stationCode").equals(code, true))
                 } ?: emptyList()
-            } finally { c.disconnect() }
+            }
         }.getOrDefault(emptyList())
     }
 

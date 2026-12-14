@@ -9,13 +9,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Where a train is right now, from RailRadar's per-train live feed (GET /v1/trains/{no}/live →
- * data.currentLocation). Shared by every train card: results are cached for [TTL_MS], requests for
- * the same train are de-duplicated and at most [PARALLEL] run at once, so a long list stays cheap.
+ * data.currentLocation). Shared by every train card. RailRadar is asked only for trains due within
+ * 45 min, at most every 3 min per train; other cards are placed from the timetable. Requests are
+ * de-duplicated and at most [PARALLEL] run at once.
  */
 object TrainPositions {
     enum class State { RUNNING, NOT_STARTED, COMPLETED, UNKNOWN }
@@ -31,7 +30,10 @@ object TrainPositions {
     )
 
     private const val BASE = "https://api.railradar.in/v1"
-    private const val TTL_MS = 90_000L
+    private const val LIVE_AHEAD_MS = 45 * 60_000L
+    /** When RailRadar may be asked about a train again / when to retry a failed timetable lookup. */
+    private val liveNext = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val estimateNext = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val PARALLEL = 4
 
     private val _positions = MutableStateFlow<Map<String, Position>>(emptyMap())
@@ -46,17 +48,37 @@ object TrainPositions {
      * live feed can't place is placed from its timetable instead of "live location not available".
      */
     suspend fun refresh(no: String, atCodes: List<String> = emptyList(), atMs: Long? = null) {
+        if (!RailRadarGate.onScreen) return                     // app in the background: cards aren't seen
+        val now = System.currentTimeMillis()
         val cached = _positions.value[no]
-        if (cached != null && System.currentTimeMillis() - cached.fetchedAt < TTL_MS) return
+        if (cached != null && now - cached.fetchedAt < 60_000L) return
         synchronized(inFlight) { if (!inFlight.add(no)) return }
         try {
-            // A failed lookup (quota, network, no position) is cached as UNKNOWN too, so the card
-            // says the live location isn't available instead of "Finding…" forever, and the feed
-            // isn't asked again for this train until the cache expires.
-            val p = gate.withPermit { fetch(no) ?: atMs?.let { estimate(no, atCodes, it) } }
-                // When a timetable estimate was possible but failed, ask again in ~20 s rather than 90.
-                ?: Position(cached?.trainName.orEmpty(), "", "", State.UNKNOWN,
-                            System.currentTimeMillis() - if (atMs != null) TTL_MS - 20_000L else 0L)
+            // RailRadar's quota is monthly: ask it only for trains due within 45 min, and per train
+            // no more than every 3 min while running (10 min otherwise). Everything else is placed
+            // from the timetable, which costs no RailRadar request.
+            val soon = atMs == null || atMs - now <= LIVE_AHEAD_MS
+            val liveDue = soon && now >= (liveNext[no] ?: 0L)
+            if (!liveDue && cached != null && !cached.estimated && cached.state != State.UNKNOWN) return   // live report still fresh
+            val p = gate.withPermit {
+                var p: Position? = null
+                if (liveDue) {
+                    p = fetch(no)
+                    liveNext[no] = System.currentTimeMillis() + when (p?.state) {
+                        State.RUNNING -> 3 * 60_000L
+                        State.COMPLETED -> 30 * 60_000L
+                        else -> 10 * 60_000L
+                    }
+                }
+                if (p == null && atMs != null && now >= (estimateNext[no] ?: 0L)) {
+                    p = estimate(no, atCodes, atMs)
+                    if (p == null) estimateNext[no] = System.currentTimeMillis() + 5 * 60_000L
+                }
+                p
+            }
+            // Nothing known is cached as UNKNOWN, so the card says the live location isn't available
+            // instead of "Finding…" forever.
+                ?: Position(cached?.trainName.orEmpty(), "", "", State.UNKNOWN, System.currentTimeMillis())
             _positions.value = _positions.value + (no to p)
         } finally {
             synchronized(inFlight) { inFlight.remove(no) }
@@ -99,13 +121,10 @@ object TrainPositions {
 
     private suspend fun fetch(no: String): Position? = withContext(Dispatchers.IO) {
         runCatching {
-            val c = URL("$BASE/trains/$no/live").openConnection() as HttpURLConnection
-            try {
-                c.connectTimeout = 8_000; c.readTimeout = 10_000
-                c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
-                c.setRequestProperty("Accept", "application/json")
-                if (c.responseCode !in 200..299) return@runCatching null
-                val root = JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
+            val r = RailRadarGate.get("/v1/trains/$no/live")
+            run {
+                if (r.status !in 200..299) return@runCatching null
+                val root = JsonParser.parseString(r.body).asJsonObject
                 val d = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: root
                 val loc = d.get("currentLocation")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching null
                 val name = loc.s("stationName")
@@ -126,7 +145,7 @@ object TrainPositions {
                     if (startMs != null && System.currentTimeMillis() > startMs + 5 * 60_000L) state = State.UNKNOWN
                 }
                 Position(d.s("trainName"), name, loc.s("stationCode"), state, System.currentTimeMillis())
-            } finally { c.disconnect() }
+            }
         }.getOrNull()
     }
 

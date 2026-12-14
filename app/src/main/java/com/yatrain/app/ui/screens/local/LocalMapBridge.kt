@@ -184,17 +184,9 @@ class LocalMapBridge(private val app: Context, private val scope: CoroutineScope
     @JavascriptInterface fun railradarRequest(id: String, path: String) {
         if (!RR_PATH.matches(path)) { js("window.Yatrain&&Yatrain.__rr(${q(id)},400,${q("{\"success\":false,\"error\":{\"code\":\"BAD_PATH\"}}")},null,null)"); return }
         scope.launch(Dispatchers.IO) {
-            var status = 0; var body = ""; var remMin: String? = null; var remMonth: String? = null
-            try {
-                val c = URL(RR_BASE + path).openConnection() as HttpURLConnection
-                c.connectTimeout = 15_000; c.readTimeout = 20_000
-                c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
-                c.setRequestProperty("Accept", "application/json")
-                status = c.responseCode
-                body = (if (status < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                remMin = c.getHeaderField("X-RateLimit-Remaining-Min"); remMonth = c.getHeaderField("X-RateLimit-Remaining-Month")
-                c.disconnect()
-            } catch (_: Exception) { status = 0 }
+            // Shared, capped and paused-on-quota with the rest of the app (see RailRadarGate).
+            val r = com.yatrain.app.services.live.RailRadarGate.get(path)
+            val status = r.status; val body = r.body; val remMin = r.remMin; val remMonth = r.remMonth
             js("window.Yatrain&&Yatrain.__rr(${q(id)},$status,${q(body)},${remMin?.let(::q) ?: "null"},${remMonth?.let(::q) ?: "null"})")
         }
     }

@@ -25,6 +25,18 @@ class YatrainApplication : Application() {
             )
         }
         MobileAds.initialize(this)
+        // Know when the app is on screen, so screen refresh loops stop spending RailRadar quota
+        // while it sits in the background (Compose loops keep running after the app is left).
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(a: android.app.Activity) { started++; com.yatrain.app.services.live.RailRadarGate.onScreen = true }
+            override fun onActivityStopped(a: android.app.Activity) { started = maxOf(0, started - 1); com.yatrain.app.services.live.RailRadarGate.onScreen = started > 0 }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityResumed(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
         // Favourite-train alerts: make sure every enabled alert has its next occurrence scheduled.
         com.yatrain.app.services.favourites.TrainFavouritesStore.reschedule(this)
         supabase = createSupabaseClient(

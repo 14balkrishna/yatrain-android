@@ -103,7 +103,7 @@ class ExpressNowViewModel(app: Application) : AndroidViewModel(app) {
         // No station yet → find it; a station but nothing listed (feed was down) → ask again.
         if (_station.value == null) locate() else if (_rows.value.isEmpty() && !_loading.value) load()
         tick?.cancel()
-        tick = viewModelScope.launch { var n = 0; while (true) { delay(60_000); n++; relabel(); if (n % 3 == 0) load(quiet = true) } }
+        tick = viewModelScope.launch { var n = 0; while (true) { delay(60_000); n++; relabel(); if (n % 5 == 0 && com.yatrain.app.services.live.RailRadarGate.onScreen) load(quiet = true) } }
     }
     fun stop() { tick?.cancel() }
 

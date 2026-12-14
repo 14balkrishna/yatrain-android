@@ -430,6 +430,7 @@ class MumbaiLocalViewModel : ViewModel() {
     }
 
     fun refreshIfNeeded() {
+        if (!com.yatrain.app.services.live.RailRadarGate.onScreen) return   // app in the background
         if (_fromStation.value != null) refreshBoard()
     }
 

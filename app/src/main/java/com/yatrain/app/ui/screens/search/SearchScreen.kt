@@ -1459,10 +1459,11 @@ private fun MumbaiLocalDepartureSection(
     onAutoRefresh: () -> Unit = {},
     vm: MumbaiLocalViewModel? = null
 ) {
-    // Live board refreshes every 60 s, only while this section is on screen (keeps RailRadar calls down)
+    // Live board refreshes every 5 min, only while this section is on screen (RailRadar's quota is
+    // monthly; the countdowns still move every 30 s without a request)
     LaunchedEffect(fromStation?.code) {
         if (fromStation == null) return@LaunchedEffect
-        while (true) { delay(60_000L); onAutoRefresh() }
+        while (true) { delay(300_000L); onAutoRefresh() }
     }
     val s        = LocalStrings.current
     val ledAmber = Color(0xFFFFB300)

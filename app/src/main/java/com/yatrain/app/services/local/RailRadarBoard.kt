@@ -142,22 +142,14 @@ object RailRadarBoard {
     }
 
     private fun get(path: String): String {
-        val c = try { URL(BASE + path).openConnection() as HttpURLConnection }
-                catch (e: Exception) { throw BoardException("Can't load live departures — check your connection") }
-        try {
-            c.connectTimeout = 15_000; c.readTimeout = 20_000
-            c.setRequestProperty("Authorization", "Bearer ${BuildConfig.RAILRADAR_KEY}")
-            c.setRequestProperty("Accept", "application/json")
-            val status = try { c.responseCode } catch (e: Exception) { throw BoardException("Can't load live departures — check your connection") }
-            val body = (if (status < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            when (status) {
-                in 200..299 -> return body
-                401 -> throw BoardException("Live departures are unavailable right now")
-                403 -> throw BoardException("Live departures are unavailable right now")
-                429 -> throw BoardException("Too many requests — try again in a minute")
-                else -> throw BoardException("Live departures are unavailable right now")
-            }
-        } finally { c.disconnect() }
+        // Shared, capped and paused-on-quota (see RailRadarGate).
+        val r = com.yatrain.app.services.live.RailRadarGate.get(path)
+        when (r.status) {
+            in 200..299 -> return r.body
+            0 -> throw BoardException("Can't load live departures — check your connection")
+            429 -> throw BoardException("Too many requests — try again in a minute")
+            else -> throw BoardException("Live departures are unavailable right now")
+        }
     }
 
     private fun hhmmToMins(s: String): Int? {

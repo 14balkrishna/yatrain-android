@@ -530,11 +530,8 @@ fun TrainNowLine(number: String, fallbackName: String, minsAway: Int?, maxAheadM
     val lang = LocalStrings.current.langCode
     val positions by TrainPositions.positions.collectAsState()
     val lookUp = minsAway == null || minsAway <= maxAheadMins
-    // Not placed yet → look again in 20 s; otherwise once a minute.
-    if (lookUp) LaunchedEffect(number) { while (true) {
-        TrainPositions.refresh(number, atCodes, atMs)
-        delay(if (TrainPositions.positions.value[number]?.state == TrainPositions.State.UNKNOWN) 20_000 else 60_000)
-    } }
+    // Once a minute: TrainPositions decides whether that needs a RailRadar request.
+    if (lookUp) LaunchedEffect(number) { while (true) { TrainPositions.refresh(number, atCodes, atMs); delay(60_000) } }
     val p = positions[number]
     val name = TrainNameL10n.name((p?.trainName?.takeIf { it.isNotBlank() } ?: fallbackName).trim(), lang)
     val station = p?.let { StationNameL10n.name(StationNameL10n.display(it.stationName), lang, it.stationCode.ifBlank { null }) }
