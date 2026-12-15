@@ -504,6 +504,10 @@ fun FavouriteTrainsScreen(onBack: () -> Unit) {
 
 // ── ♡ button for result cards ────────────────────────────────────────────────────
 
+/** Favourites (♡ on cards) and the My Trains filter. Off for now (user feedback, Dec 2026);
+ *  saved favourites and their alerts are kept, only the buttons are hidden. As iOS's FavouritesFeature. */
+object FavouritesFeature { const val enabled = false }
+
 @Composable
 fun FavouriteHeartButton(number: String, make: () -> FavouriteTrain) =
     FavouriteHeartButton(number, Modifier, 24.dp, make)
@@ -511,6 +515,7 @@ fun FavouriteHeartButton(number: String, make: () -> FavouriteTrain) =
 /** ♡ in a given size (the compact train card uses a small one). */
 @Composable
 fun FavouriteHeartButton(number: String, modifier: Modifier, iconSize: androidx.compose.ui.unit.Dp, make: () -> FavouriteTrain) {
+    if (!FavouritesFeature.enabled) return
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(Unit) { TrainFavouritesStore.load(context) }

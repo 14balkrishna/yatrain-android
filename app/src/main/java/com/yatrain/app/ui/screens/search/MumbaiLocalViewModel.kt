@@ -405,6 +405,13 @@ class MumbaiLocalViewModel : ViewModel() {
                 val common = if (a != null && b != null) a.lines.intersect(b.lines.toSet()) else emptySet()
                 common.isNotEmpty() && common.all { it in SlowNetLines }
             }
+            // Running today? The live board lists every train in the next 2 h; a timetable train due in that
+            // window but missing from it isn't running (Sunday timetable, mega block, cancelled). As iOS.
+            // Only when the board looks complete (most trains due here are on it), so a failed half of
+            // Dadar's two boards (DR / DDR) never hides a whole line.
+            val due = trains.filter { t -> (t.sourceCode.isBlank() || t.sourceCode.uppercase() in fromCodes) &&
+                hhmm(t.departureTime)?.let { d -> d >= start && d - start < 115 } == true }.map { it.number }.toSet()
+            val onBoard = if (_pickedTime.value == null && due.isNotEmpty() && due.count { it in liveBy } * 2 >= due.size) liveBy.keys else null
             val rows = trains.mapNotNull { t ->
                 if (!(t.number.length == 5 && t.number.startsWith("9"))) return@mapNotNull null      // locals only
                 if (t.sourceCode.isNotBlank() && t.sourceCode.uppercase() !in fromCodes) return@mapNotNull null
@@ -413,6 +420,7 @@ class MumbaiLocalViewModel : ViewModel() {
                 val ahead = (dep - start + 1440) % 1440
                 val runDays = if (t.runsOn.isEmpty()) emptyList() else labels.map { it in t.runsOn }
                 if (runDays.size == 7 && !runDays[dayIdx]) return@mapNotNull null
+                if (onBoard != null && dep >= start && ahead < 115 && t.number !in onBoard) return@mapNotNull null
                 val arr = hhmm(t.arrivalTime)
                 val dur = arr?.let { ((it - dep + 1440) % 1440).takeIf { m -> m in 1..300 } }
                 val lv = liveBy[t.number]

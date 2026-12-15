@@ -20,8 +20,8 @@ android {
         applicationId = "com.yatrain.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "1.8.9"
+        versionCode = 51
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
