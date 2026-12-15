@@ -16,6 +16,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
@@ -565,14 +566,17 @@ private fun PositionLine(number: String?, fallbackName: String, minsAway: Int?, 
     val tagStyle = LocalTextStyle.current.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium)
     val tag = when { live -> tr("bw.running"); estimated -> tr("bw.timetable"); else -> null }
     val tm = androidx.compose.ui.text.rememberTextMeasurer()
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // No BoxWithConstraints here: the card's row asks for intrinsic sizes, which crash a subcomposed
+    // layout. The row's width is read once laid out instead (0 until then: tag shown).
+    var rowW by remember { mutableIntStateOf(0) }
+    run {
         val density = androidx.compose.ui.platform.LocalDensity.current
         val px = { dp: androidx.compose.ui.unit.Dp -> with(density) { dp.roundToPx() } }
         val nameW = tm.measure(text, nameStyle, maxLines = 1, softWrap = false).size.width
         val tagW = tag?.let { tm.measure(it, tagStyle, maxLines = 1, softWrap = false).size.width } ?: 0
         val dotW = if (live) px(10.dp) else 0
-        val showTag = tag != null && nameW + tagW + dotW + px(IconGap) + px(8.dp) <= constraints.maxWidth
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val showTag = tag != null && (rowW == 0 || nameW + tagW + dotW + px(IconGap) + px(8.dp) <= rowW)
+        Row(Modifier.fillMaxWidth().onSizeChanged { rowW = it.width }, verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(IconGap), contentAlignment = Alignment.CenterStart) {
                 Icon(Icons.Filled.MyLocation, null, tint = color, modifier = Modifier.size(12.dp))
             }
