@@ -330,6 +330,17 @@ class MumbaiLocalViewModel : ViewModel() {
     private val _nextOnly = MutableStateFlow(false)
     val nextOnly: StateFlow<Boolean> = _nextOnly.asStateFlow()
     fun setNextOnly(v: Boolean) { _nextOnly.value = v; regroup() }
+    /** "My Trains": only the trains saved with ♡ (kept across stations). */
+    private val _myTrainsOnly = MutableStateFlow(false)
+    val myTrainsOnly: StateFlow<Boolean> = _myTrainsOnly.asStateFlow()
+    fun setMyTrainsOnly(v: Boolean) { _myTrainsOnly.value = v; regroup() }
+    init {
+        // Hearting or un-hearting a train updates the My Trains list straight away.
+        // (Here, after _myTrainsOnly, so it exists when the first value arrives.)
+        viewModelScope.launch {
+            com.yatrain.app.services.favourites.TrainFavouritesStore.favourites.collect { if (_myTrainsOnly.value) regroup() }
+        }
+    }
     companion object { const val NEXT_MINS = 30 }
     private fun refreshBoardForSpeed() { /* station board filters in the UI */ }
 
@@ -428,6 +439,7 @@ class MumbaiLocalViewModel : ViewModel() {
         if (_speed.value != BwSpeed.ALL) rows = rows.filter { it.speed == _speed.value }
         if (_acOnly.value) rows = rows.filter { it.isAc }
         if (_nextOnly.value) rows = rows.filter { !it.tomorrow && it.minutes <= NEXT_MINS }
+        if (_myTrainsOnly.value) rows = rows.filter { com.yatrain.app.services.favourites.TrainFavouritesStore.isFavourite(it.number) }
         fun arrival(r: LocalTrainRow) = r.minutes + (r.durationMin ?: 10_000)
         _betweenRows.value = when (_sort.value) {
             BwSort.NEXT -> rows.sortedBy { it.minutes }

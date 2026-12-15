@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -224,16 +225,68 @@ fun LocalFilterRow(vm: MumbaiLocalViewModel, speedsPresent: Set<BwSpeed>, acPres
     val speed by vm.speed.collectAsState()
     val acOnly by vm.acOnly.collectAsState()
     val nextOnly by vm.nextOnly.collectAsState()
-    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).horizontalScroll(rememberScrollState()),
+    val mine by vm.myTrainsOnly.collectAsState()
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Chip(tr("bw.all"), Navy, speed == BwSpeed.ALL && !acOnly && !nextOnly) {
-            vm.setSpeed(BwSpeed.ALL); vm.setAcOnly(false); vm.setNextOnly(false) }
+        Chip(tr("bw.all"), Navy, speed == BwSpeed.ALL && !acOnly && !nextOnly && !mine) {
+            vm.setSpeed(BwSpeed.ALL); vm.setAcOnly(false); vm.setNextOnly(false); vm.setMyTrainsOnly(false) }
         Chip(tr("bw.next"), Color(0xFF0E7490), nextOnly) { vm.setNextOnly(!nextOnly) }
         listOf(BwSpeed.SLOW, BwSpeed.FAST, BwSpeed.SEMI).forEach { s ->
             if (s in speedsPresent || speed == s) Chip(tr(s.key), speedColor(s), speed == s) { vm.setSpeed(if (speed == s) BwSpeed.ALL else s) }
         }
         if (acPresent || acOnly) Chip("AC", Color(0xFF2563EB), acOnly) { vm.setAcOnly(!acOnly) }
     }
+        Spacer(Modifier.width(8.dp))
+        // My Trains — on the right, under the list/board switch.
+        MyTrainsButton(mine) { vm.setMyTrainsOnly(!mine) }
+    }
+}
+
+/** Plum — "My Trains" (the network map's Vasai–Diva purple, as iOS's appPlum). */
+val AppPlum = Color(0xFF6F2C91)
+
+@Composable
+private fun MyTrainsButton(on: Boolean, onClick: () -> Unit) {
+    val hint = tr("bw.my_trains_a11y")
+    // Filled plum as in the design; on: a deeper plum with a ♥ and a soft ring.
+    Row(Modifier.border(2.dp, if (on) AppPlum.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(50)).padding(2.dp)
+        .clip(RoundedCornerShape(50)).background(if (on) Color(0xFF4E1D66) else AppPlum)
+        .clickable(onClickLabel = hint, onClick = onClick).semantics { selected = on }
+        .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (on) { Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(11.dp)); Spacer(Modifier.width(4.dp)) }
+        Text(tr("bw.my_trains"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+    }
+}
+
+/**
+ * The board for "My Trains": saved trains on the live board, plus saved trains that board or get off here
+ * later in the day (the live board only covers the next 2 h), at their saved times.
+ */
+fun myTrainsBoard(departures: List<MlDeparture>, favs: List<com.yatrain.app.services.favourites.FavouriteTrain>,
+                  station: MlStation): List<MlDeparture> {
+    val nums = favs.map { it.number }.toSet()
+    val live = departures.filter { it.trainNumber in nums }
+    val have = live.mapNotNull { it.trainNumber }.toSet()
+    val codes = (railCodes(station.code) + station.code).map { it.uppercase() }.toSet()
+    fun norm(s: String) = s.lowercase().replace(Regex("\\(.*?\\)"), "").filter { it.isLetter() }
+    fun here(code: String, name: String) = code.uppercase() in codes || (name.isNotBlank() && norm(name) == norm(station.name))
+    fun mins(hhmm: String): Int? {
+        val p = hhmm.replace(".", ":").split(":"); if (p.size < 2) return null
+        val h = p[0].trim().toIntOrNull() ?: return null; val m = p[1].take(2).toIntOrNull() ?: return null
+        return (h % 24) * 60 + m
+    }
+    val saved = favs.filter { it.number !in have }.mapNotNull { f ->
+        val at = when {
+            here(f.fromCode, f.fromName) -> mins(f.departure)      // boards here
+            here(f.toCode, f.toName) -> mins(f.arrival)            // gets off here
+            else -> null
+        } ?: return@mapNotNull null
+        MlDeparture(destination = f.toName, destinationCode = f.toCode, departureMins = at, platform = 0,
+            line = station.line, trainNumber = f.number, trainName = f.name)
+    }
+    val now = currentDayMinutes()
+    return (live + saved).sortedBy { minsAhead(it, now) }
 }
 
 @Composable
@@ -448,12 +501,12 @@ private fun PositionLine(number: String?, fallbackName: String, minsAway: Int?, 
 // ── Route mode: trains between FROM and TO ─────────────────────────────────────
 
 @Composable
-fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null) {
+fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null, emptyText: String? = null) {
     val lang = LocalStrings.current.langCode
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         when {
             loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-            rows.isEmpty() -> Text(AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+            rows.isEmpty() -> Text(emptyText ?: AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
             else -> rows.forEach { r -> key(r.number) { RouteCard(r, countdown, from, to, lang, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } } }
         }
     }
@@ -533,13 +586,14 @@ fun LocalStationList(
     fromName:     String,
     countdown:    Boolean,
     onTap:        (MlDeparture) -> Unit,
-    onTrackLive:  ((MlDeparture) -> Unit)? = null
+    onTrackLive:  ((MlDeparture) -> Unit)? = null,
+    emptyText:    String? = null,
 ) {
     val lang = LocalStrings.current.langCode
     var nowMins by remember { mutableIntStateOf(currentDayMinutes()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMins = currentDayMinutes() } }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        if (departures.isEmpty()) Text(tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+        if (departures.isEmpty()) Text(emptyText ?: tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
         departures.forEach { d ->
             key(d.trainNumber ?: "${d.departureMins}-${d.destinationCode}") {
                 StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive)

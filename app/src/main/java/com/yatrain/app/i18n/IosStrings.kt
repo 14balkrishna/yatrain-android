@@ -9,6 +9,9 @@ import androidx.compose.runtime.Composable
 
 object IosStrings {
     private object L_en { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "My Trains",
+        "bw.my_trains_empty" to "None of your saved trains stop here. Tap ♡ on a train to add it.",
+        "bw.my_trains_a11y" to "Shows only the trains you saved with ♡",
         "ml.track_live" to "Track Live Train",
         "ml.pos.at" to "At %s",
         "ml.pos.near" to "Near %s",
@@ -318,6 +321,9 @@ object IosStrings {
         "cmp.conn_late" to "Your connecting train %1\$s is running %2\$d min late.",
     ) }
     private object L_hi { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "मेरी ट्रेनें",
+        "bw.my_trains_empty" to "आपकी सेव की गई कोई ट्रेन यहाँ नहीं रुकती। जोड़ने के लिए ट्रेन पर ♡ दबाएँ।",
+        "bw.my_trains_a11y" to "केवल ♡ से सेव की गई ट्रेनें दिखाता है",
         "ml.track_live" to "लाइव ट्रेन ट्रैक करें",
         "ml.pos.at" to "%s पर",
         "ml.pos.near" to "%s के पास",
@@ -627,6 +633,9 @@ object IosStrings {
         "cmp.conn_late" to "आपकी कनेक्टिंग ट्रेन %1\$s %2\$d मिनट देरी से चल रही है।",
     ) }
     private object L_mr { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "माझ्या गाड्या",
+        "bw.my_trains_empty" to "तुमची सेव्ह केलेली कोणतीही गाडी इथे थांबत नाही. जोडण्यासाठी गाडीवर ♡ दाबा.",
+        "bw.my_trains_a11y" to "फक्त ♡ ने सेव्ह केलेल्या गाड्या दाखवते",
         "ml.track_live" to "लाइव्ह ट्रेन ट्रॅक करा",
         "ml.pos.at" to "%s येथे",
         "ml.pos.near" to "%s जवळ",
@@ -936,6 +945,9 @@ object IosStrings {
         "cmp.conn_late" to "तुमची जोड गाडी %1\$s %2\$d मिनिटे उशिरा धावत आहे.",
     ) }
     private object L_kn { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "ನನ್ನ ರೈಲುಗಳು",
+        "bw.my_trains_empty" to "ನೀವು ಉಳಿಸಿದ ಯಾವುದೇ ರೈಲು ಇಲ್ಲಿ ನಿಲ್ಲುವುದಿಲ್ಲ. ಸೇರಿಸಲು ರೈಲಿನ ♡ ಒತ್ತಿ.",
+        "bw.my_trains_a11y" to "♡ ಮೂಲಕ ಉಳಿಸಿದ ರೈಲುಗಳನ್ನು ಮಾತ್ರ ತೋರಿಸುತ್ತದೆ",
         "ml.track_live" to "ಲೈವ್ ರೈಲು ಟ್ರ್ಯಾಕ್ ಮಾಡಿ",
         "ml.pos.at" to "%s ನಲ್ಲಿ",
         "ml.pos.near" to "%s ಹತ್ತಿರ",
@@ -1245,6 +1257,9 @@ object IosStrings {
         "cmp.conn_late" to "ನಿಮ್ಮ ಸಂಪರ್ಕ ರೈಲು %1\$s %2\$d ನಿಮಿಷ ತಡವಾಗಿ ಓಡುತ್ತಿದೆ.",
     ) }
     private object L_te { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "నా రైళ్లు",
+        "bw.my_trains_empty" to "మీరు సేవ్ చేసిన ఏ రైలూ ఇక్కడ ఆగదు. జోడించడానికి రైలుపై ♡ నొక్కండి.",
+        "bw.my_trains_a11y" to "♡ తో సేవ్ చేసిన రైళ్లను మాత్రమే చూపిస్తుంది",
         "ml.track_live" to "లైవ్ రైలు ట్రాక్ చేయండి",
         "ml.pos.at" to "%s వద్ద",
         "ml.pos.near" to "%s దగ్గర",
@@ -1554,6 +1569,9 @@ object IosStrings {
         "cmp.conn_late" to "మీ కనెక్టింగ్ రైలు %1\$s %2\$d నిమిషాలు ఆలస్యంగా నడుస్తోంది.",
     ) }
     private object L_ta { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "என் ரயில்கள்",
+        "bw.my_trains_empty" to "நீங்கள் சேமித்த எந்த ரயிலும் இங்கு நிற்பதில்லை. சேர்க்க ரயிலில் ♡ தட்டவும்.",
+        "bw.my_trains_a11y" to "♡ மூலம் சேமித்த ரயில்களை மட்டும் காட்டும்",
         "ml.track_live" to "நேரடி ரயில் கண்காணி",
         "ml.pos.at" to "%s இல்",
         "ml.pos.near" to "%s அருகில்",
@@ -1863,6 +1881,9 @@ object IosStrings {
         "cmp.conn_late" to "உங்கள் இணைப்பு ரயில் %1\$s %2\$d நிமிடம் தாமதமாக ஓடுகிறது.",
     ) }
     private object L_gu { val m: Map<String, String> = mapOf(
+        "bw.my_trains" to "મારી ટ્રેનો",
+        "bw.my_trains_empty" to "તમારી સેવ કરેલી કોઈ ટ્રેન અહીં રોકાતી નથી. ઉમેરવા ટ્રેન પર ♡ દબાવો.",
+        "bw.my_trains_a11y" to "ફક્ત ♡ થી સેવ કરેલી ટ્રેનો બતાવે છે",
         "ml.track_live" to "લાઇવ ટ્રેન ટ્રૅક કરો",
         "ml.pos.at" to "%s પર",
         "ml.pos.near" to "%s પાસે",

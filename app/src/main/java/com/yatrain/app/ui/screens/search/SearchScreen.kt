@@ -1555,6 +1555,10 @@ private fun MumbaiLocalDepartureSection(
             val speedSel by vm.speed.collectAsState()
             val acSel by vm.acOnly.collectAsState()
             val nextSel by vm.nextOnly.collectAsState()
+            val mineSel by vm.myTrainsOnly.collectAsState()
+            val favs by com.yatrain.app.services.favourites.TrainFavouritesStore.favourites.collectAsState()
+            // My Trains: the saved trains only (live, or at their saved times later today).
+            val boardDeps = if (mineSel) myTrainsBoard(departures, favs, fromStation) else departures
             var lineFilter by remember(fromStation.code) { mutableStateOf<MlLine?>(null) }
             val ctx = remember(fromStation.code) { speedCtx(fromStation) }
             val transHarbour = remember(fromStation.code) {
@@ -1606,7 +1610,8 @@ private fun MumbaiLocalDepartureSection(
                         totalMins = dur, firstDepartureMins = depMins
                     ))
                 }
-                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openRow, onTrackLive = onTrackLive)
+                if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openRow, onTrackLive = onTrackLive,
+                    emptyText = if (mineSel) tr("bw.my_trains_empty") else null)
                 else MlIndicatorBoard(rows.map { it.asDeparture(fromStation.line) }, null, bwLoading, null) { d ->
                     rows.firstOrNull { it.number == d.trainNumber }?.let(openRow) ?: onSelectDeparture(d) }
                 // Journey options with changes + fare (unchanged)
@@ -1618,10 +1623,11 @@ private fun MumbaiLocalDepartureSection(
                 }
             } else if (listMode.value) {
                 if (isLoadingLive && departures.isEmpty()) Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AppOrange) }
-                else LocalStationList(filterStationBoard(departures, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
-                    ctx, fromStation.code, fromStation.name, picked == null, onSelectDeparture, onTrackLive = onTrackLiveDep)
+                else LocalStationList(filterStationBoard(boardDeps, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
+                    ctx, fromStation.code, fromStation.name, picked == null, onSelectDeparture, onTrackLive = onTrackLiveDep,
+                    emptyText = if (mineSel) tr("bw.my_trains_empty") else null)
             } else {
-                MlIndicatorBoard(departures = filterStationBoard(departures, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
+                MlIndicatorBoard(departures = filterStationBoard(boardDeps, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
                     error = boardError, loading = isLoadingLive,
                     selectedDeparture = selectedDeparture, onSelect = onSelectDeparture)
             }
