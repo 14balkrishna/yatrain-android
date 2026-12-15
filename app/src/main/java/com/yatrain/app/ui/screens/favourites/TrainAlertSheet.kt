@@ -505,14 +505,19 @@ fun FavouriteTrainsScreen(onBack: () -> Unit) {
 // ── ♡ button for result cards ────────────────────────────────────────────────────
 
 @Composable
-fun FavouriteHeartButton(number: String, make: () -> FavouriteTrain) {
+fun FavouriteHeartButton(number: String, make: () -> FavouriteTrain) =
+    FavouriteHeartButton(number, Modifier, 24.dp, make)
+
+/** ♡ in a given size (the compact train card uses a small one). */
+@Composable
+fun FavouriteHeartButton(number: String, modifier: Modifier, iconSize: androidx.compose.ui.unit.Dp, make: () -> FavouriteTrain) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(Unit) { TrainFavouritesStore.load(context) }
     val favs by TrainFavouritesStore.favourites.collectAsState()
     val fav = favs.any { it.number == number }
     var sheet by remember { mutableStateOf<FavouriteTrain?>(null) }
-    IconButton(onClick = {
+    IconButton(modifier = modifier, onClick = {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         val t = TrainFavouritesStore.favourite(number) ?: make()
         TrainFavouritesStore.addFavourite(context, t)
@@ -520,7 +525,7 @@ fun FavouriteHeartButton(number: String, make: () -> FavouriteTrain) {
     }) {
         Icon(if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
             contentDescription = tr(if (fav) "fav.a11y_on" else "fav.a11y_off"),
-            tint = if (fav) Heart else Color(0xFF9CA3AF))
+            tint = if (fav) Heart else Color(0xFF9CA3AF), modifier = Modifier.size(iconSize))
     }
     sheet?.let { t -> TrainAlertSheet(t) { sheet = null } }
 }

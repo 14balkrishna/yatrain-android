@@ -326,6 +326,11 @@ class MumbaiLocalViewModel : ViewModel() {
     fun setSort(v: BwSort)   { _sort.value = v; regroup() }
     fun setSpeed(v: BwSpeed) { _speed.value = v; regroup(); refreshBoardForSpeed() }
     fun setAcOnly(v: Boolean) { _acOnly.value = v; regroup() }
+    /** "Next" filter: only trains leaving within [NEXT_MINS]. */
+    private val _nextOnly = MutableStateFlow(false)
+    val nextOnly: StateFlow<Boolean> = _nextOnly.asStateFlow()
+    fun setNextOnly(v: Boolean) { _nextOnly.value = v; regroup() }
+    companion object { const val NEXT_MINS = 30 }
     private fun refreshBoardForSpeed() { /* station board filters in the UI */ }
 
     /** A time well before now means the same time tomorrow (as iOS). */
@@ -383,6 +388,12 @@ class MumbaiLocalViewModel : ViewModel() {
                 ?: (com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code].orEmpty() + from.code)).map { it.uppercase() }.toSet()
             val toCodes   = (leg?.to?.codes?.values?.toList()
                 ?: (com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code].orEmpty() + to.code)).map { it.uppercase() }.toSet()
+            // Harbour, Trans-Harbour and Vasai–Diva run no fast service: unknown speeds there are slow.
+            val slowOnly = leg?.line?.let { it in SlowNetLines } ?: run {
+                val a = netStationFor(from); val b = netStationFor(to)
+                val common = if (a != null && b != null) a.lines.intersect(b.lines.toSet()) else emptySet()
+                common.isNotEmpty() && common.all { it in SlowNetLines }
+            }
             val rows = trains.mapNotNull { t ->
                 if (!(t.number.length == 5 && t.number.startsWith("9"))) return@mapNotNull null      // locals only
                 if (t.sourceCode.isNotBlank() && t.sourceCode.uppercase() !in fromCodes) return@mapNotNull null
@@ -396,7 +407,8 @@ class MumbaiLocalViewModel : ViewModel() {
                 val lv = liveBy[t.number]
                 val nameU = (t.name + " " + (lv?.trainName ?: "")).uppercase()
                 val fast = lv?.isFast ?: when { "FAST" in nameU -> true; "SLOW" in nameU -> false; else -> null }
-                val spd = when { "SEMI" in nameU -> BwSpeed.SEMI; fast == true -> BwSpeed.FAST; fast == false -> BwSpeed.SLOW; else -> BwSpeed.ALL }
+                val spd = when { "SEMI" in nameU -> BwSpeed.SEMI; fast == true -> BwSpeed.FAST; fast == false -> BwSpeed.SLOW
+                    slowOnly -> BwSpeed.SLOW; else -> BwSpeed.ALL }
                 LocalTrainRow(t.number, t.name, t.departureTime, t.arrivalTime, ahead, dep < start, dur,
                     lv?.platformText ?: "", lv?.delayMinutes ?: 0, lv != null && _pickedTime.value == null && lv.delayMinutes != null,
                     spd, "AC " in nameU || nameU.startsWith("AC"), runDays, fc, tc,
@@ -415,6 +427,7 @@ class MumbaiLocalViewModel : ViewModel() {
         var rows = all
         if (_speed.value != BwSpeed.ALL) rows = rows.filter { it.speed == _speed.value }
         if (_acOnly.value) rows = rows.filter { it.isAc }
+        if (_nextOnly.value) rows = rows.filter { !it.tomorrow && it.minutes <= NEXT_MINS }
         fun arrival(r: LocalTrainRow) = r.minutes + (r.durationMin ?: 10_000)
         _betweenRows.value = when (_sort.value) {
             BwSort.NEXT -> rows.sortedBy { it.minutes }

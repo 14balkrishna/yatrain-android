@@ -24,6 +24,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -75,47 +87,121 @@ fun rememberLocalListMode(): MutableState<Boolean> {
     return state
 }
 
+// ── Board header, toolbar and filters (as the iOS design) ──────────────────────
+//
+//  Live trains | ◎ Dadar · Updated 1:16 PM                 (⟳)
+//  [All lines  W  C]   [🕐 Now ⌄]   [☰ ▤]
+//  All  Next  Slow  Fast  Semi  AC
+
+/** Lines with no fast service: every local there stops everywhere. */
+val SlowNetLines = setOf(com.yatrain.app.services.local.NetLine.HARBOUR,
+    com.yatrain.app.services.local.NetLine.TRANSHARBOUR, com.yatrain.app.services.local.NetLine.VASAIDIVA)
+
+/** What a station tells us about speeds the board doesn't state. */
+data class SpeedCtx(
+    /** Every line here runs no fast trains (Ghansoli, Vashi…). */
+    val allSlow: Boolean,
+    /** A Western-line station other than Churchgate: Western fast trains use Pf 3/4, slow 1/2 (as iOS). */
+    val westernPf: Boolean,
+)
+
+fun speedCtx(s: MlStation): SpeedCtx {
+    val lines = netStationFor(s)?.lines.orEmpty()
+    return SpeedCtx(allSlow = lines.isNotEmpty() && lines.all { it in SlowNetLines },
+        westernPf = com.yatrain.app.services.local.NetLine.WESTERN in lines && !s.name.contains("Churchgate", true))
+}
+
+/** Western suburban trains are numbered 90xxx–93xxx. */
+private val WesternNo = Regex("^9[0-3]\\d{3}$")
+
+/** This departure's speed; unknown speeds on a slow-only line count as slow. */
+fun MlDeparture.speedAt(ctx: SpeedCtx): BwSpeed = when {
+    "SEMI" in (trainName ?: "").uppercase() -> BwSpeed.SEMI
+    isFast == true -> BwSpeed.FAST
+    isFast == false -> BwSpeed.SLOW
+    ctx.allSlow || line == MlLine.HARBOUR -> BwSpeed.SLOW
+    ctx.westernPf && trainNumber?.let { WesternNo.matches(it) } == true ->
+        when ((platformText ?: platform.toString()).takeWhile { it.isDigit() }.toIntOrNull()) {
+            3, 4 -> BwSpeed.FAST; 1, 2 -> BwSpeed.SLOW; else -> BwSpeed.ALL }
+    else -> BwSpeed.ALL
+}
+
+fun MlLine.badgeColor(transHarbour: Boolean): Color = when (this) {
+    MlLine.WESTERN -> Color(0xFF2FA84F); MlLine.CENTRAL -> Color(0xFFE0462F)
+    MlLine.HARBOUR -> if (transHarbour) Color(0xFFF5A623) else Color(0xFF4A4FB0)
+}
+fun MlLine.badgeText(transHarbour: Boolean): String = when (this) {
+    MlLine.WESTERN -> "W"; MlLine.CENTRAL -> "C"; MlLine.HARBOUR -> if (transHarbour) "TH" else "H"
+}
+
+@Composable
+fun LiveTrainsHeader(place: String, status: String, refreshing: Boolean, refreshLabel: String, onRefresh: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("ml.live_trains_title"), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Navy, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.width(1.5.dp).height(20.dp).background(Color(0xFFC7CEDB)))
+        Spacer(Modifier.width(10.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (place.isNotBlank()) {
+                Icon(Icons.Outlined.Place, null, tint = Navy, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp))
+            }
+            Text(buildAnnotatedString {
+                if (place.isNotBlank()) withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = Navy, fontSize = 14.sp)) { append(place) }
+                if (status.isNotBlank()) withStyle(SpanStyle(color = Color(0xFF5B6478), fontSize = 13.sp)) {
+                    append(if (place.isNotBlank()) " · $status" else status) }
+            }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(42.dp).shadow(6.dp, CircleShape, ambientColor = Navy, spotColor = Navy).clip(CircleShape).background(Navy)
+            .clickable(onClickLabel = refreshLabel, onClick = onRefresh), contentAlignment = Alignment.Center) {
+            if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            else Icon(Icons.Filled.Refresh, refreshLabel, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LocalToolbar(vm: MumbaiLocalViewModel, isRoute: Boolean, listMode: MutableState<Boolean>) {
-    val picked   by vm.pickedTime.collectAsState()
-    val sort     by vm.sort.collectAsState()
-    val speed    by vm.speed.collectAsState()
-    val present  by vm.speedsPresent.collectAsState()
-    val acOnly   by vm.acOnly.collectAsState()
-    val acPresent by vm.acPresent.collectAsState()
+fun LocalToolbar(vm: MumbaiLocalViewModel, isRoute: Boolean, listMode: MutableState<Boolean>,
+                 lines: List<MlLine>, transHarbour: Boolean, lineFilter: MlLine?, onLine: (MlLine?) -> Unit) {
+    val picked by vm.pickedTime.collectAsState()
     var picking by remember { mutableStateOf(false) }
-    val AcColor = Color(0xFF0891B2)
-    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.clip(RoundedCornerShape(50)).background(Navy).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Schedule, null, tint = Color.White, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp))
-                Text(picked?.let { trf("bw.leave_at", Instant.ofEpochMilli(it).atZone(IST).toLocalTime().toString().take(5)) } ?: tr("bw.now"),
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(16.dp))
+    val pill = Modifier.shadow(3.dp, RoundedCornerShape(50), ambientColor = Color(0x22000000), spotColor = Color(0x22000000))
+        .clip(RoundedCornerShape(50)).background(Color.White).border(1.dp, Color(0xFFDDE2EC), RoundedCornerShape(50))
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // All lines + a badge per line (a route shows its line without the choice)
+        Row(pill.weight(1f).height(40.dp).horizontalScroll(rememberScrollState()).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            val choosable = !isRoute && lines.size > 1
+            if (!isRoute) {
+                val on = lineFilter == null
+                Text(tr("ml.all_lines"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else Navy,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Navy else Color.Transparent)
+                        .clickable { onLine(null) }.padding(horizontal = 12.dp, vertical = 7.dp))
             }
-            Spacer(Modifier.weight(1f))
-            Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFEEF2F8))) {
-                ModeButton(Icons.AutoMirrored.Filled.List, tr("bw.view_list"), listMode.value) { listMode.value = true }
-                ModeButton(Icons.Filled.ViewAgenda, tr("bw.view_board"), !listMode.value) { listMode.value = false }
+            lines.forEach { l ->
+                val on = lineFilter == l
+                Box(Modifier.border(if (on) 2.dp else 0.dp, if (on) Navy else Color.Transparent, RoundedCornerShape(7.dp)).padding(3.dp)
+                    .clip(RoundedCornerShape(5.dp)).background(l.badgeColor(transHarbour))
+                    .then(if (choosable) Modifier.clickable { onLine(if (on) null else l) } else Modifier)
+                    .defaultMinSize(minWidth = 28.dp).height(22.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                    Text(l.badgeText(transHarbour), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
             }
         }
-        val showChips = isRoute || speed != BwSpeed.ALL || present.any { it != BwSpeed.ALL } || acPresent
-        if (showChips) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (isRoute) {
-                BwSort.values().forEach { s -> Chip(tr(s.key), Blue, sort == s) { vm.setSort(s) } }
-                Box(Modifier.width(1.dp).height(22.dp).background(Zinc300))
-            }
-            Chip(tr("bw.all"), Navy, speed == BwSpeed.ALL && !acOnly) { vm.setSpeed(BwSpeed.ALL); vm.setAcOnly(false) }
-            listOf(BwSpeed.FAST, BwSpeed.SEMI, BwSpeed.SLOW).forEach { s ->
-                if (s in present || speed == s) Chip(tr(s.key), speedColor(s), speed == s && !acOnly) { vm.setSpeed(s); vm.setAcOnly(false) }
-            }
-            if (acPresent || acOnly) {
-                Box(Modifier.width(1.dp).height(22.dp).background(Zinc300))
-                Chip("AC", AcColor, acOnly) { vm.setAcOnly(!acOnly) }
-            }
+        // 🕐 Now ⌄
+        Row(pill.height(40.dp).clickable { picking = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Schedule, null, tint = Navy, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp))
+            Text(picked?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalTime().toString().take(5).to12Hour() } ?: tr("bw.now"),
+                fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Navy, maxLines = 1, softWrap = false)
+            Icon(Icons.Filled.KeyboardArrowDown, tr("bw.pick_time"), tint = Navy, modifier = Modifier.size(17.dp))
+        }
+        // List ⇄ indicator board
+        Row(pill.padding(3.dp)) {
+            ModeButton(Icons.AutoMirrored.Filled.List, tr("bw.view_list"), listMode.value) { listMode.value = true }
+            ModeButton(Icons.Filled.ViewAgenda, tr("bw.view_board"), !listMode.value) { listMode.value = false }
         }
     }
     if (picking) {
@@ -132,9 +218,27 @@ fun LocalToolbar(vm: MumbaiLocalViewModel, isRoute: Boolean, listMode: MutableSt
     }
 }
 
+/** All · Next · Slow · Fast · Semi · AC — a speed or AC chip only when such trains are here. */
+@Composable
+fun LocalFilterRow(vm: MumbaiLocalViewModel, speedsPresent: Set<BwSpeed>, acPresent: Boolean) {
+    val speed by vm.speed.collectAsState()
+    val acOnly by vm.acOnly.collectAsState()
+    val nextOnly by vm.nextOnly.collectAsState()
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Chip(tr("bw.all"), Navy, speed == BwSpeed.ALL && !acOnly && !nextOnly) {
+            vm.setSpeed(BwSpeed.ALL); vm.setAcOnly(false); vm.setNextOnly(false) }
+        Chip(tr("bw.next"), Color(0xFF0E7490), nextOnly) { vm.setNextOnly(!nextOnly) }
+        listOf(BwSpeed.SLOW, BwSpeed.FAST, BwSpeed.SEMI).forEach { s ->
+            if (s in speedsPresent || speed == s) Chip(tr(s.key), speedColor(s), speed == s) { vm.setSpeed(if (speed == s) BwSpeed.ALL else s) }
+        }
+        if (acPresent || acOnly) Chip("AC", Color(0xFF2563EB), acOnly) { vm.setAcOnly(!acOnly) }
+    }
+}
+
 @Composable
 private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    Box(Modifier.size(width = 40.dp, height = 32.dp).clip(RoundedCornerShape(50)).background(if (on) Navy else Color.Transparent).clickable(onClick = onClick),
+    Box(Modifier.size(width = 38.dp, height = 32.dp).clip(RoundedCornerShape(50)).background(if (on) Navy else Color.Transparent).clickable(onClick = onClick),
         contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = if (on) Color.White else Navy, modifier = Modifier.size(16.dp))
     }
@@ -145,30 +249,200 @@ private fun Chip(text: String, color: Color, on: Boolean, onClick: () -> Unit) {
     Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else color,
         modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) color else Color.White)
             .border(if (on) 0.dp else 1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp))
 }
-
-@Composable
-private fun Badge(text: String, color: Color) =
-    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color.White,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 7.dp, vertical = 3.dp))
-
-@Composable
-private fun Outline(text: String, color: Color = Navy) =
-    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color,
-        modifier = Modifier.border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
 
 private fun String.isLadiesSpl(): Boolean {
     val u = uppercase()
-    return "LADIES" in u || "WD SPL" in u || "WOMEN SPL" in u
+    return "LADIES" in u || "MAHILA" in u || "WD SPL" in u || "WOMEN SPL" in u
+}
+
+// ── The train card (one compact row, as the iOS design) ────────────────────────
+//
+//  ▌F▐ 12:03 PM  Vashi (AC)        │ ◎ At Airoli  ● Running now        ♡
+//  ▌A▐ 99445 · Thane – Vashi Local │ [Pf 1] [⏱ +4 min] [⤳ Stops] [Track Live]
+
+private val CardNavy = Color(0xFF0E1F4B)
+private val CardGreen = Color(0xFF3E9B41)
+private val CardRed = Color(0xFFD3302A)
+private val TrackWidth = 44.dp
+
+/** FAST (red) · SLOW (green) · L-SPL (pink) · LOCAL (grey, speed not known). Semi-fast counts as fast. */
+@Composable
+private fun stripStyle(name: String, speed: BwSpeed, lang: String): Pair<String, Color> {
+    val en = lang == "en"
+    return when {
+        name.isLadiesSpl() -> (if (en) "L-SPL" else tr("ml.ladies")) to Color(0xFFEC4899)
+        speed == BwSpeed.FAST || speed == BwSpeed.SEMI -> (if (en) "FAST" else tr("bw.fast")) to CardRed
+        speed == BwSpeed.SLOW -> (if (en) "SLOW" else tr("bw.slow")) to CardGreen
+        else -> (if (en) "LOCAL" else tr("ml.tab.mumbai_local")) to Color(0xFF94A3B8)
+    }
 }
 
 @Composable
-private fun LiveOrTimetable(live: Boolean) {
-    if (live) Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF16A34A))); Spacer(Modifier.width(4.dp))
-        Text(tr("bw.running"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
-    } else Text(tr("bw.timetable"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Zinc400)
+private fun Strip(label: String, color: Color, en: Boolean) {
+    Box(Modifier.width(18.dp).fillMaxHeight().background(color), contentAlignment = Alignment.Center) {
+        val style = LocalTextStyle.current.copy(fontSize = 7.5.sp, lineHeight = 8.5.sp, fontWeight = FontWeight.Black, color = Color.White,
+            platformStyle = PlatformTextStyle(includeFontPadding = false))
+        if (en) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            label.uppercase().take(6).forEach { Text(it.toString(), style = style) }
+        } else {
+            // Drawn sideways (reading up the strip). Drawing, not layout, so the word never sets the card's height.
+            val tm = androidx.compose.ui.text.rememberTextMeasurer()
+            Spacer(Modifier.fillMaxSize().drawBehind {
+                val r = tm.measure(label, style, maxLines = 1, softWrap = false)
+                rotate(-90f) { drawText(r, topLeft = androidx.compose.ui.geometry.Offset((size.width - r.size.width) / 2f, (size.height - r.size.height) / 2f)) }
+            })
+        }
+    }
+}
+
+@Composable
+private fun CompactTrainCard(
+    strip: Pair<String, Color>,
+    time: String,
+    destination: String,
+    isAc: Boolean,
+    trainLine: String,
+    a11y: String,
+    number: String?,
+    positionName: String,
+    minsAway: Int?,
+    atCodes: List<String>,
+    atMs: Long?,
+    timetableNear: String?,
+    platform: String?,
+    delay: Int,
+    loadStops: suspend () -> List<String>,
+    onOpen: () -> Unit,
+    onTrackLive: (() -> Unit)?,
+    favourite: (() -> FavouriteTrain)?,
+) {
+    val lang = LocalStrings.current.langCode
+    var expanded by remember { mutableStateOf(false) }
+    var stops by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(expanded) { if (expanded && stops == null) stops = loadStops() }
+    Column(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(10.dp), ambientColor = Color(0x22000000), spotColor = Color(0x22000000))
+        .clip(RoundedCornerShape(10.dp)).background(Color.White).animateContentSize()) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Strip(strip.first, strip.second, lang == "en")
+            // Left — time, destination, AC · number and name (opens the journey)
+            Column(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onOpen).semantics(mergeDescendants = true) { contentDescription = a11y }
+                .padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(time, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = CardNavy, maxLines = 1, softWrap = false)
+                    Spacer(Modifier.width(7.dp))
+                    Text(destination, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = CardNavy, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (isAc) {
+                        Spacer(Modifier.width(5.dp))
+                        Text("AC", fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF4F7CF0)).padding(horizontal = 6.dp, vertical = 1.dp))
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(trainLine, fontSize = 10.sp, color = Color(0xFF4B5563), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).width(1.dp).fillMaxHeight().background(Color(0xFFE3E7EE)))
+            // Right — position + ♡ · Pf, delay, Stops, Track Live
+            Column(Modifier.width(212.dp).padding(end = 7.dp, top = 5.dp, bottom = 5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { PositionLine(number, positionName, minsAway, atCodes, atMs, timetableNear) }
+                    Box(Modifier.width(TrackWidth).height(22.dp), contentAlignment = Alignment.Center) {
+                        if (number != null && favourite != null) FavouriteHeartButton(number, Modifier.size(26.dp, 22.dp), 17.dp, favourite)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Always in the same place: "Pf –" when the platform isn't known, so the delay never shifts left.
+                    Text(trf("bw.pf", platform?.takeIf { it.isNotBlank() } ?: "–"), fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
+                        color = if (platform.isNullOrBlank()) Zinc400 else CardNavy,
+                        maxLines = 1, softWrap = false,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFEEF1F5)).padding(horizontal = 8.dp, vertical = 3.dp))
+                    val lateA11y = trf("ml.late_a11y", delay)
+                    if (delay > 0) Row(Modifier.clip(RoundedCornerShape(50)).background(CardRed).padding(horizontal = 5.dp, vertical = 3.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = lateA11y },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Schedule, null, tint = Color.White, modifier = Modifier.size(9.dp)); Spacer(Modifier.width(2.dp))
+                        Text("+" + trf("ml.r.min", delay), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // Icons only (words in any language broke the buttons); the names stay for TalkBack.
+                    val stopsLabel = tr(if (expanded) "bw.hide_btn" else "bw.stops_btn")
+                    Box(Modifier.size(width = 34.dp, height = 22.dp).clip(RoundedCornerShape(50)).background(Color.White)
+                        .border(1.dp, Color(0xFFD5DAE2), RoundedCornerShape(50))
+                        .clickable(onClickLabel = stopsLabel) { expanded = !expanded }
+                        .semantics { contentDescription = stopsLabel }, contentAlignment = Alignment.Center) {
+                        Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.Route, null, tint = CardNavy, modifier = Modifier.size(14.dp))
+                    }
+                    if (onTrackLive != null) {
+                        val trackLabel = tr("ml.track_live")
+                        Box(Modifier.size(width = TrackWidth, height = 22.dp).clip(RoundedCornerShape(50)).background(CardGreen)
+                            .clickable(onClickLabel = trackLabel, onClick = onTrackLive)
+                            .semantics { contentDescription = trackLabel }, contentAlignment = Alignment.Center) {
+                            Icon(TrackLiveIcon, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+        if (expanded) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEEF1F6)))
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val st = stops
+                when {
+                    st == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
+                        Text(tr("bw.stops_loading"), fontSize = 12.sp, color = Zinc500) }
+                    st.isEmpty() -> Text(tr("bw.stops_none"), fontSize = 12.sp, color = Zinc500)
+                    else -> st.forEachIndexed { i, n ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == st.lastIndex) Orange else CardNavy)); Spacer(Modifier.width(10.dp))
+                            Text(StationNameL10n.name(StationNameL10n.display(n), lang), fontSize = 13.sp,
+                                fontWeight = if (i == 0 || i == st.lastIndex) FontWeight.Bold else FontWeight.Normal, color = Color(0xFF1F2937))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "◎ At Airoli  ● Running now" — the position (live, or the timetable's). */
+@Composable
+private fun PositionLine(number: String?, fallbackName: String, minsAway: Int?, atCodes: List<String>, atMs: Long?, timetableNear: String?) {
+    val lang = LocalStrings.current.langCode
+    val positions by TrainPositions.positions.collectAsState()
+    val lookUp = number != null && (minsAway == null || minsAway <= 150)
+    // Once a minute: TrainPositions decides whether that needs a RailRadar request.
+    if (lookUp) LaunchedEffect(number) { while (true) { TrainPositions.refresh(number!!, atCodes, atMs); delay(60_000) } }
+    val p = number?.let { positions[it] }
+    val station = p?.let { StationNameL10n.name(StationNameL10n.display(it.stationName), lang, it.stationCode.ifBlank { null }) } ?: ""
+    val (text, color) = when {
+        number == null -> (timetableNear?.let { trf("ml.pos.near", StationNameL10n.name(StationNameL10n.display(it), lang)) } ?: tr("ml.pos.none")) to Zinc600
+        !lookUp -> tr("ml.pos.not_started") to Zinc500
+        p == null -> tr("ml.pos.finding") to Zinc400
+        p.state == TrainPositions.State.UNKNOWN -> tr("ml.pos.none") to Zinc400
+        p.state == TrainPositions.State.NOT_STARTED -> tr("ml.pos.not_started") to Zinc500
+        p.state == TrainPositions.State.COMPLETED -> trf("ml.pos.reached", station) to Zinc600
+        p.estimated -> trf("ml.pos.near", station) to Zinc600
+        else -> trf("ml.pos.at", station) to CardGreen
+    }
+    // Live only when the position itself is live; "Timetable" only for a timetable estimate.
+    val live = p?.state == TrainPositions.State.RUNNING && !p.estimated
+    val estimated = p?.estimated == true || (number == null && timetableNear != null)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.MyLocation, null, tint = color, modifier = Modifier.size(10.dp)); Spacer(Modifier.width(4.dp))
+        Text(text, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        // Always the same: "● Running now" / "· Timetable" in full; a long station name shortens instead.
+        if (live) {
+            Spacer(Modifier.width(5.dp)); Box(Modifier.size(5.dp).clip(CircleShape).background(CardGreen))
+            Spacer(Modifier.width(3.dp))
+            Text(tr("bw.running"), fontSize = 8.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF4B5563), maxLines = 1, softWrap = false)
+        } else if (estimated) {
+            Text(" · " + tr("bw.timetable"), fontSize = 8.5.sp, fontWeight = FontWeight.Medium, color = Zinc400, maxLines = 1, softWrap = false)
+        }
+    }
 }
 
 // ── Route mode: trains between FROM and TO ─────────────────────────────────────
@@ -176,125 +450,42 @@ private fun LiveOrTimetable(live: Boolean) {
 @Composable
 fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null) {
     val lang = LocalStrings.current.langCode
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         when {
             loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
             rows.isEmpty() -> Text(AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
-            else -> {
-                Text(trf("bw.count", rows.size), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
-                rows.forEach { r -> RouteCard(r, countdown, from, to, lang, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } }
-            }
+            else -> rows.forEach { r -> key(r.number) { RouteCard(r, countdown, from, to, lang, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } } }
         }
     }
 }
 
 @Composable
 private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to: MlStation, lang: String, onTrackLive: (() -> Unit)? = null, onOpen: () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    var stops by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }   // names, fallback?
-    LaunchedEffect(expanded) {
-        if (!expanded || stops != null) return@LaunchedEffect
-        val live = RailRadarLive.fetch(r.number)
-        val a = live?.stations?.indexOfFirst { it.code.equals(r.fromCode, true) } ?: -1
-        val b = live?.stations?.indexOfFirst { it.code.equals(r.toCode, true) } ?: -1
-        stops = if (live != null && a >= 0 && b > a) live.stations.subList(a, b + 1).filter { it.isStop != false }.map { it.name } to false
-        else {
-            // Every station on the line between them (labelled).
-            val na = MumbaiLocalNetwork.find(from.name) ?: MumbaiLocalNetwork.find(r.fromCode)
-            val nb = MumbaiLocalNetwork.find(to.name) ?: MumbaiLocalNetwork.find(r.toCode)
-            val run = MumbaiLocalNetwork.routes.firstOrNull { na != null && nb != null && na.id in it.stops && nb.id in it.stops }
-            val names = if (run != null && na != null && nb != null) {
-                val i = run.stops.indexOf(na.id); val j = run.stops.indexOf(nb.id)
-                (if (i <= j) run.stops.subList(i, j + 1) else run.stops.subList(j, i + 1).reversed()).mapNotNull { MumbaiLocalNetwork.station(it)?.name }
-            } else emptyList()
-            names to true
-        }
-    }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Color(0xFFE5E9F2), RoundedCornerShape(16.dp))
-        .animateContentSize().clickable(onClick = onOpen).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(r.departure.to12Hour(), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
-                        Text(when { r.tomorrow -> tr("bw.tomorrow"); !countdown -> tr("bw.departs")
-                            r.minutes == 0 -> tr("live.due_now"); else -> trf("bw.in_min", r.minutes) },
-                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (countdown && !r.tomorrow && r.minutes <= 5) Red else Zinc500)
-                    }
-                    Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(r.durationMin?.let { trf("bw.dur", it) } ?: "—", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(5.dp).clip(CircleShape).background(Blue))
-                            Box(Modifier.weight(1f).height(1.5.dp).background(Blue.copy(alpha = 0.35f)))
-                            Box(Modifier.size(5.dp).clip(CircleShape).background(Orange))
-                        }
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(if (r.arrival.isBlank()) "—" else r.arrival.to12Hour(), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
-                        Text(StationNameL10n.name(r.changeAt ?: to.name, lang), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Zinc500, maxLines = 1)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (r.speed != BwSpeed.ALL) Badge(tr(r.speed.key).uppercase(), speedColor(r.speed))
-                    if (r.isAc) Badge("AC", Color(0xFF0891B2))
-                    else if (r.live) Outline("NON-AC")
-                    if (r.name.isLadiesSpl()) Badge("LADIES SPL", Color(0xFF9333EA))
-                    if (r.platform.isNotBlank()) Outline(trf("bw.pf", r.platform))
-                    if (r.delay > 0) Badge("+" + trf("ml.r.min", r.delay), Red)
-                    LiveOrTimetable(r.live)
-                }
-                Text("${r.number} · " + (r.changeAt?.let { trf("bw.first_leg", StationNameL10n.name(it, lang)) }
-                        ?: trf("bw.towards", StationNameL10n.name(StationNameL10n.display(r.terminus), lang))),
-                    fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TrainNowLine(r.number, r.name.ifBlank { "Local ${r.number}" }, if (r.tomorrow) Int.MAX_VALUE else r.minutes,
-                    atCodes = railCodes(r.fromCode), atMs = nextAtMs(r.departure, r.tomorrow))
+    val dest = StationNameL10n.name(r.changeAt ?: to.name, lang)
+    // Route search: when it gets there — "96315 · → 1:42 PM · 35 min"
+    val line = "${r.number} · → " + (if (r.arrival.isBlank()) "—" else r.arrival.to12Hour()) + (r.durationMin?.let { " · " + trf("bw.dur", it) } ?: "")
+    val strip = stripStyle(r.name, r.speed, lang)
+    val countdownText = when { r.tomorrow -> tr("bw.tomorrow"); !countdown -> null; r.minutes == 0 -> tr("live.due_now"); else -> trf("bw.in_min", r.minutes) }
+    CompactTrainCard(
+        strip = strip, time = r.departure.to12Hour(), destination = dest, isAc = r.isAc, trainLine = line,
+        a11y = listOfNotNull(r.departure.to12Hour(), countdownText, dest, strip.first, if (r.isAc) "AC" else null, line).joinToString(", "),
+        number = r.number, positionName = r.name.ifBlank { "Local ${r.number}" },
+        minsAway = if (r.tomorrow) Int.MAX_VALUE else r.minutes, atCodes = railCodes(r.fromCode), atMs = nextAtMs(r.departure, r.tomorrow),
+        timetableNear = null, platform = r.platform, delay = r.delay,
+        loadStops = {
+            val live = RailRadarLive.fetch(r.number)
+            val a = live?.stations?.indexOfFirst { it.code.equals(r.fromCode, true) } ?: -1
+            val b = live?.stations?.indexOfFirst { it.code.equals(r.toCode, true) } ?: -1
+            if (live != null && a >= 0 && b > a) live.stations.subList(a, b + 1).filter { it.isStop != false }.map { it.name }
+            else {
+                // Every station on the line between them.
+                offlineStops(MumbaiLocalNetwork.find(from.name) ?: MumbaiLocalNetwork.find(r.fromCode),
+                             MumbaiLocalNetwork.find(r.changeAt ?: to.name) ?: MumbaiLocalNetwork.find(r.toCode))
             }
-            FavouriteHeartButton(r.number) {
-                FavouriteTrain(r.number, r.name.ifBlank { "Local ${r.number}" }, r.fromCode, from.name, r.toCode, to.name,
-                    r.departure, r.arrival, r.runningDays)
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(Modifier.clickable { expanded = !expanded }.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Route, null, tint = Blue, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp))
-                Text(when { expanded -> tr("bw.hide_stops"); stops?.second == false -> trf("bw.n_stops", maxOf(0, stops!!.first.size - 1)); else -> tr("bw.show_stops") },
-                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Blue)
-                Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = Blue, modifier = Modifier.size(16.dp))
-            }
-            if (onTrackLive != null) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(Color(0xFF16A34A))
-                        .clickable(onClick = onTrackLive)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(LocalStrings.current.mlTrackLiveTrain, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
-        }
-        if (expanded) {
-            val st = stops
-            if (st == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
-                Text(tr("bw.stops_loading"), fontSize = 12.sp, color = Zinc500)
-            } else {
-                if (st.second) Text(tr(if (st.first.isEmpty()) "bw.stops_none" else "bw.stops_fallback"), fontSize = 11.sp, color = Zinc500)
-                st.first.forEachIndexed { i, n ->
-                    val end = i == 0 || i == st.first.lastIndex
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (end) Orange else Blue)); Spacer(Modifier.width(10.dp))
-                        Text(StationNameL10n.name(StationNameL10n.display(n), lang), fontSize = 13.sp,
-                            fontWeight = if (end) FontWeight.Bold else FontWeight.Normal, color = Color(0xFF1F2937))
-                    }
-                }
-            }
-        }
-    }
+        },
+        onOpen = onOpen, onTrackLive = onTrackLive,
+        favourite = { FavouriteTrain(r.number, r.name.ifBlank { "Local ${r.number}" }, r.fromCode, from.name, r.toCode, to.name,
+            r.departure, r.arrival, r.runningDays) })
 }
 
 /** Route rows in the LED indicator look. */
@@ -307,12 +498,37 @@ fun LocalTrainRow.asDeparture(line: MlLine): MlDeparture {
         platformText = platform.ifBlank { null })
 }
 
+/** Stations from [a] to [b] on one run of the offline network, else along the planned journey. */
+fun offlineStops(a: com.yatrain.app.services.local.NetStation?, b: com.yatrain.app.services.local.NetStation?): List<String> {
+    if (a == null || b == null || a.id == b.id) return emptyList()
+    val run = MumbaiLocalNetwork.routes.firstOrNull { a.id in it.stops && b.id in it.stops }
+    val ids = if (run != null) {
+        val i = run.stops.indexOf(a.id); val j = run.stops.indexOf(b.id)
+        if (i <= j) run.stops.subList(i, j + 1) else run.stops.subList(j, i + 1).reversed()
+    } else MumbaiLocalNetwork.plan(a.id, b.id).firstOrNull()?.flatMapIndexed { k, l -> if (k == 0) l.stops else l.stops.drop(1) }.orEmpty()
+    return ids.mapNotNull { MumbaiLocalNetwork.station(it)?.name }
+}
+
 // ── Station mode: departures as cards (the default view) ───────────────────────
+
+/** Minutes until [d] leaves (live expected time when known). */
+fun minsAhead(d: MlDeparture, nowMins: Int): Int =
+    d.expectedAtMs?.let { maxOf(0, ((it - System.currentTimeMillis()) / 60_000).toInt()) }
+        ?: ((d.departureMins - nowMins + 1440) % 1440).let { if (it > 1440 - 90) 0 else it }
+
+/** The station board after the line, speed, AC and Next filters. */
+fun filterStationBoard(departures: List<MlDeparture>, line: MlLine?, speed: BwSpeed, acOnly: Boolean, nextOnly: Boolean,
+                       ctx: SpeedCtx, nowMins: Int): List<MlDeparture> = departures.filter { d ->
+    (line == null || d.line == line) &&
+    (speed == BwSpeed.ALL || d.speedAt(ctx) == speed) &&
+    (!acOnly || d.isAc) &&
+    (!nextOnly || minsAhead(d, nowMins) <= MumbaiLocalViewModel.NEXT_MINS)
+}
 
 @Composable
 fun LocalStationList(
     departures:   List<MlDeparture>,
-    speed:        BwSpeed,
+    ctx:          SpeedCtx,
     fromCode:     String,
     fromName:     String,
     countdown:    Boolean,
@@ -322,185 +538,45 @@ fun LocalStationList(
     val lang = LocalStrings.current.langCode
     var nowMins by remember { mutableIntStateOf(currentDayMinutes()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMins = currentDayMinutes() } }
-    val shown = departures.filter { d ->
-        when (speed) { BwSpeed.ALL -> true; BwSpeed.FAST -> d.isFast == true; BwSpeed.SLOW -> d.isFast == false
-            BwSpeed.SEMI -> (d.trainName ?: "").uppercase().contains("SEMI") }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (shown.isEmpty()) Text(tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
-        else Text(trf("bw.count", shown.size), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Zinc500)
-        shown.forEach { d ->
-            StationDepartureCard(d, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive)
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (departures.isEmpty()) Text(tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+        departures.forEach { d ->
+            key(d.trainNumber ?: "${d.departureMins}-${d.destinationCode}") {
+                StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive)
+            }
         }
     }
 }
 
 @Composable
 private fun StationDepartureCard(
-    d:           MlDeparture,
-    fromCode:    String,
-    fromName:    String,
-    countdown:   Boolean,
-    nowMins:     Int,
-    lang:        String,
-    onTap:       (MlDeparture) -> Unit,
-    onTrackLive: ((MlDeparture) -> Unit)?
+    d: MlDeparture, ctx: SpeedCtx, fromCode: String, fromName: String, countdown: Boolean, nowMins: Int, lang: String,
+    onTap: (MlDeparture) -> Unit, onTrackLive: ((MlDeparture) -> Unit)?
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var stops    by remember(d.destinationCode) { mutableStateOf<List<String>?>(null) }
-
-    // Timetable-based position — recalculates automatically when nowMins ticks every 30 s
-    // Only for timetable rows: real RailRadar rows have live data and a Track Live button.
-    val currentStation = remember(fromCode, d.destinationCode, d.departureMins, nowMins) {
-        if (d.trainNumber != null) null
-        else estimateCurrentStation(fromCode, d.destinationCode, d.departureMins, nowMins)
+    // Timetable rows (no train number): where the timetable puts the train.
+    val near = remember(fromCode, d.destinationCode, d.departureMins, nowMins) {
+        if (d.trainNumber != null) null else estimateCurrentStation(fromCode, d.destinationCode, d.departureMins, nowMins)?.name
     }
-
-    // Offline stop list (fetched on first expand)
-    LaunchedEffect(expanded, d.destinationCode) {
-        if (!expanded || stops != null) return@LaunchedEffect
-        val na = MumbaiLocalNetwork.find(fromName) ?: MumbaiLocalNetwork.find(fromCode)
-        val nb = MumbaiLocalNetwork.find(d.destination) ?: MumbaiLocalNetwork.find(d.destinationCode)
-        val run = MumbaiLocalNetwork.routes.firstOrNull { na != null && nb != null && na.id in it.stops && nb.id in it.stops }
-        stops = if (run != null && na != null && nb != null) {
-            val i = run.stops.indexOf(na.id); val j = run.stops.indexOf(nb.id)
-            (if (i <= j) run.stops.subList(i, j + 1) else run.stops.subList(j, i + 1).reversed())
-                .mapNotNull { MumbaiLocalNetwork.station(it)?.name }
-        } else emptyList()
-    }
-
-    val ahead = d.expectedAtMs?.let { maxOf(0, ((it - System.currentTimeMillis()) / 60_000).toInt()) }
-        ?: ((d.departureMins - nowMins + 1440) % 1440).let { if (it > 1440 - 90) 0 else it }
-    val sp = when { (d.trainName ?: "").uppercase().contains("SEMI") -> BwSpeed.SEMI; d.isFast == true -> BwSpeed.FAST; d.isFast == false -> BwSpeed.SLOW; else -> BwSpeed.ALL }
-
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)
-            .border(1.dp, Color(0xFFE5E9F2), RoundedCornerShape(16.dp))
-            .animateContentSize().clickable { onTap(d) }.padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // ── Header: time + destination + heart ───────────────────────────────
-        Row(verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Column {
-                        Text(d.departureStr, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
-                        Text(if (!countdown) tr("bw.departs") else if (ahead == 0) tr("live.due_now") else trf("bw.in_min", ahead),
-                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (countdown && ahead <= 5) Red else Orange)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(StationNameL10n.name(StationNameL10n.display(d.destination), lang, d.destinationCode),
-                            fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Navy, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("ARRIVES · ENDS HERE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Orange, letterSpacing = 0.3.sp)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (sp != BwSpeed.ALL) Badge(tr(sp.key).uppercase(), speedColor(sp))
-                    if (d.isAc) Badge("AC", Color(0xFF0891B2))
-                    if ((d.trainName ?: "").isLadiesSpl()) Badge("LADIES SPL", Color(0xFF9333EA))
-                    (d.platformText ?: d.platform.takeIf { it > 0 }?.toString())?.let { Outline(trf("bw.pf", it)) }
-                    if ((d.delayMinutes ?: 0) > 0) Badge("+" + trf("ml.r.min", d.delayMinutes!!), Red)
-                    LiveOrTimetable(d.delayMinutes != null && countdown)
-                }
-                d.trainNumber?.let { no ->
-                    Text(no + (d.trainName?.takeIf { it.isNotBlank() }?.let { " · " + TrainNameL10n.name(it, lang) } ?: ""),
-                        fontSize = 12.sp, color = Zinc600, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            d.trainNumber?.let { no ->
-                FavouriteHeartButton(no) {
-                    FavouriteTrain(no, d.trainName ?: "Local $no", fromCode, fromName, d.destinationCode, d.destination, d.departureStr, "")
-                }
-            }
-        }
-
-        d.trainNumber?.let { no -> TrainNowLine(no, d.trainName?.takeIf { it.isNotBlank() } ?: "Local $no", ahead,
-            atCodes = railCodes(fromCode), atMs = d.expectedAtMs) }
-
-        // ── Timetable position estimate (labelled as such) ───────────────────
-        if (currentStation != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Blue.copy(alpha = 0.08f))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Filled.LocationOn, null, tint = Blue, modifier = Modifier.size(15.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(com.yatrain.app.i18n.AndroidExtraStrings.t("est_near", lang)
-                            .replace("%s", StationNameL10n.name(StationNameL10n.display(currentStation.name), lang, currentStation.code)),
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Blue)
-                    Text(com.yatrain.app.i18n.AndroidExtraStrings.t("est_basis", lang), fontSize = 10.sp, color = Zinc500)
-                }
-            }
-        }
-
-        // ── Show stops toggle + compact Track Live button (collapsed) ─────────
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.clickable { expanded = !expanded }.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Route, null, tint = Blue, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp))
-                Text(if (expanded) tr("bw.hide_stops") else tr("bw.show_stops"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Blue)
-                Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = Blue, modifier = Modifier.size(16.dp))
-            }
-            if (onTrackLive != null && !expanded) {
-                Box(Modifier.clip(RoundedCornerShape(50.dp)).background(Color(0xFF16A34A))
-                    .clickable { onTrackLive(d) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(Icons.Filled.Navigation, null, tint = Color.White, modifier = Modifier.size(12.dp))
-                        Text(LocalStrings.current.mlTrackLiveTrain, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-            }
-        }
-        // ── Expanded: stop list with current-position highlight ──────────────
-        if (expanded) {
-            val st = stops
-            if (st == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
-                Text(tr("bw.stops_loading"), fontSize = 12.sp, color = Zinc500)
-            } else {
-                st.forEachIndexed { i, n ->
-                    val isEnd     = i == 0 || i == st.lastIndex
-                    val isCurrent = currentStation?.name?.let { n.trim().equals(it.trim(), ignoreCase = true) } == true
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
-                        if (isCurrent) {
-                            // Radio-button indicator: outer blue ring + white gap + inner blue dot
-                            Box(
-                                Modifier.size(14.dp)
-                                    .border(2.dp, Blue, CircleShape)
-                                    .padding(3.dp)
-                                    .clip(CircleShape)
-                                    .background(Blue)
-                            )
-                        } else {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == st.lastIndex) Orange else Blue))
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            StationNameL10n.name(StationNameL10n.display(n), lang),
-                            fontSize = 13.sp,
-                            fontWeight = if (isEnd || isCurrent) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isCurrent) Blue else Color(0xFF1F2937)
-                        )
-                    }
-                }
-            }
-            // Full-width Track Live button when expanded
-            if (onTrackLive != null) {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50.dp)).background(Color(0xFF16A34A))
-                    .clickable { onTrackLive(d) }.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.Navigation, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        Text(LocalStrings.current.mlTrackLiveTrain, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-            }
-        }
-    }
+    val ahead = minsAhead(d, nowMins)
+    val dest = StationNameL10n.name(StationNameL10n.display(d.destination), lang, d.destinationCode)
+    val line = d.trainNumber?.let { no -> no + (d.trainName?.takeIf { it.isNotBlank() }?.let { " · " + TrainNameL10n.name(it, lang) } ?: "") }
+        ?: tr("bw.timetable")
+    val strip = stripStyle(d.trainName ?: "", d.speedAt(ctx), lang)
+    val countdownText = if (!countdown) null else if (ahead == 0) tr("live.due_now") else trf("bw.in_min", ahead)
+    CompactTrainCard(
+        strip = strip, time = d.departureStr, destination = dest, isAc = d.isAc, trainLine = line,
+        a11y = listOfNotNull(d.departureStr, countdownText, dest, strip.first, if (d.isAc) "AC" else null, line).joinToString(", "),
+        number = d.trainNumber, positionName = d.trainName?.takeIf { it.isNotBlank() } ?: "Local ${d.trainNumber}",
+        minsAway = ahead, atCodes = railCodes(fromCode), atMs = d.expectedAtMs, timetableNear = near,
+        platform = d.platformText ?: d.platform.takeIf { it > 0 }?.toString(), delay = d.delayMinutes ?: 0,
+        loadStops = {
+            // From here to where the train ends (offline network).
+            offlineStops(MumbaiLocalNetwork.find(fromName) ?: MumbaiLocalNetwork.find(fromCode),
+                         MumbaiLocalNetwork.find(StationNameL10n.display(d.destination)) ?: MumbaiLocalNetwork.find(d.destination)
+                             ?: MumbaiLocalNetwork.find(d.destinationCode))
+        },
+        onOpen = { onTap(d) }, onTrackLive = onTrackLive?.let { cb -> { cb(d) } },
+        favourite = d.trainNumber?.let { no -> { FavouriteTrain(no, d.trainName ?: "Local $no", fromCode, fromName, d.destinationCode, d.destination, d.departureStr, "") } })
 }
 
 
@@ -552,4 +628,21 @@ fun TrainNowLine(number: String, fallbackName: String, minsAway: Int?, maxAheadM
         Text(text, fontSize = 12.sp, fontWeight = if (p?.state == TrainPositions.State.RUNNING) FontWeight.SemiBold else FontWeight.Normal,
             color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Track Live: a crosshair ring with a navigation arrow inside (same as iOS). */
+val TrackLiveIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("TrackLive", 24.dp, 24.dp, 24f, 24f).apply {
+        val stroke = androidx.compose.ui.graphics.SolidColor(Color.Black)
+        fun line(d: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit) = addPath(
+            androidx.compose.ui.graphics.vector.PathBuilder().apply(d).nodes, stroke = stroke, strokeLineWidth = 2.2f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round, strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round)
+        // Ring (radius 8.64 about the centre)
+        line { moveTo(12f, 3.36f); arcTo(8.64f, 8.64f, 0f, true, true, 11.99f, 3.36f); close() }
+        // Ticks at 12, 3, 6 and 9 o'clock
+        line { moveTo(12f, 0.5f); lineTo(12f, 6f); moveTo(12f, 18f); lineTo(12f, 23.5f)
+               moveTo(0.5f, 12f); lineTo(6f, 12f); moveTo(18f, 12f); lineTo(23.5f, 12f) }
+        // Navigation arrow, pointing up
+        line { moveTo(12f, 7.9f); lineTo(15.6f, 16.1f); lineTo(12f, 14.2f); lineTo(8.4f, 16.1f); close() }
+    }.build()
 }

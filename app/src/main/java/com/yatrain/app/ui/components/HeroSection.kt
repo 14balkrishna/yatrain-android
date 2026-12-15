@@ -36,6 +36,8 @@ fun HeroSection(
     titleAccent: String,
     modifier: Modifier = Modifier,
     backgroundRes: Int = R.drawable.hero_bg,
+    /** Home: about 40 % shorter (as on iOS). */
+    compact: Boolean = false,
     bottomContent: @Composable (() -> Unit)? = null
 ) {
     val langVm: LanguageViewModel = viewModel()
@@ -58,7 +60,7 @@ fun HeroSection(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 280.dp)
+            .heightIn(min = if (compact) 168.dp else 280.dp)
     ) {
         Image(
             painter            = painterResource(backgroundRes),
@@ -142,18 +144,20 @@ fun HeroSection(
                 }
             }
 
-            Spacer(Modifier.height(88.dp))
+            Spacer(Modifier.height(if (compact) 4.dp else 88.dp))
 
             // ── Title block ────────────────────────────────────────────────
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = if (bottomContent != null) 20.dp else 24.dp)
+                    .padding(bottom = if (bottomContent != null) 20.dp else if (compact) 14.dp else 24.dp)
             ) {
-                Text(eyebrow.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp, color = Color(0xFF555F6E))
-                Spacer(Modifier.height(4.dp))
-                Text(title,       fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A1628))
-                Text(titleAccent, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF005BA2))
+                if (eyebrow.isNotBlank()) {
+                    Text(eyebrow.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp, color = Color(0xFF555F6E))
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(title,       fontSize = if (compact) 24.sp else 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A1628))
+                Text(titleAccent, fontSize = if (compact) 24.sp else 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF005BA2))
             }
 
             if (bottomContent != null) {

@@ -80,6 +80,7 @@ import com.yatrain.app.ui.screens.track.stationNameFor
 import com.yatrain.app.i18n.LocalStrings
 import com.yatrain.app.i18n.StationNameL10n
 import com.yatrain.app.i18n.tr
+import com.yatrain.app.i18n.trf
 import com.yatrain.app.i18n.localTrainName
 import com.yatrain.app.R
 import com.yatrain.app.ui.components.HeroSection
@@ -313,7 +314,8 @@ fun SearchScreen(
                 keyboardController?.hide(); focusManager.clearFocus()
                 viewModel.onBetweenTrainTapped(train)
             },
-            onBack        = { viewModel.clearBetweenResults() }
+            onBack        = { viewModel.clearBetweenResults() },
+            isPro         = isPro
         )
         if (showPaywall) ProPaywallSheet(viewModel = subViewModel, onDismiss = { showPaywall = false })
         return
@@ -328,10 +330,11 @@ fun SearchScreen(
             item {
                 val s = LocalStrings.current
                 HeroSection(
-                    eyebrow       = s.homeEyebrow,
+                    eyebrow       = "",   // no "Where to today?" line
                     title         = s.homeTitle,
                     titleAccent   = s.homeAccent,
-                    backgroundRes = if (homeTab == HomeTab.MUMBAI_LOCAL) R.drawable.hero_bg_local else R.drawable.hero_bg
+                    backgroundRes = if (homeTab == HomeTab.MUMBAI_LOCAL) R.drawable.hero_bg_local else R.drawable.hero_bg,
+                    compact       = true
                 )
             }
 
@@ -1067,7 +1070,8 @@ private fun BetweenResultsView(
     isLoading: Boolean,
     error: String?,
     onTrainTap: (BetweenTrain) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isPro: Boolean = false
 ) {
     val context = LocalContext.current
     Column(
@@ -1123,15 +1127,8 @@ private fun BetweenResultsView(
                     contentPadding        = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement   = Arrangement.spacedBy(10.dp)
                 ) {
-                    item {
-                        IrctcBookingCard(
-                            fromCode = fromCode,
-                            toCode   = toCode,
-                            fromName = fromName,
-                            toName   = toName,
-                            context  = context
-                        )
-                    }
+                    // Google ad banners (IRCTC booking hand-off removed, as on iOS)
+                    item { com.yatrain.app.ui.components.AdBannerCarousel(isPro = isPro) }
                     items(trains) { train ->
                         BetweenTrainCard(train = train, onTap = { onTrainTap(train) }) {
                             // ♡ favourite + recurring alerts (same as iOS)
@@ -1487,40 +1484,20 @@ private fun MumbaiLocalDepartureSection(
     }
 
     Column(modifier = Modifier.padding(horizontal = 18.dp)) {
-        Row(
-            modifier              = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            verticalAlignment     = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(s.mlBoardHeader, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
-                    color = AppNavy, letterSpacing = 0.5.sp)
-                Text(boardLabelText, fontSize = 11.sp, color = AppOrange)
+        // Live trains | ◎ Dadar · Updated 1:16 PM   (⟳) — as the iOS design
+        run {
+            val (place, status) = when (val lbl = boardLabel) {
+                is MlBoardLabel.PickStation -> "" to s.mlPickStation
+                is MlBoardLabel.Live        -> lbl.stationName to trf("ml.updated", lbl.hhmm.to12Hour()).replaceFirstChar { it.uppercase() }
+                is MlBoardLabel.Route       -> "${lbl.fromName} → ${lbl.toName}" to ""
+                is MlBoardLabel.Stale       -> lbl.stationName to s.mlShowingLastUpdate
+                is MlBoardLabel.LoadError   -> lbl.stationName to s.mlCouldntLoad
+                is MlBoardLabel.Timetable   -> lbl.stationName to tr("bw.timetable")
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50.dp))
-                    .background(ButtonGreen)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        // Always tappable: every tap re-reads location (if automatic), the clock and the server.
-                        onClick = { if (vm != null && fromStation != null) vm.refreshNow(onLiveTrainsTap) else onLiveTrainsTap() }
-                    )
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val spinning = isLoadingLive || awaitingLocation || (vm?.refreshing?.collectAsState()?.value == true)
-                run {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (spinning) CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ButtonGreenLabel, strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.Refresh, null, tint = ButtonGreenLabel, modifier = Modifier.size(14.dp))
-                        Text(
-                            if (fromStation != null) s.mlRefreshBtn else s.mlLiveTrainsButton,
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ButtonGreenLabel
-                        )
-                    }
-                }
+            val spinning = isLoadingLive || awaitingLocation || (vm?.refreshing?.collectAsState()?.value == true)
+            LiveTrainsHeader(place, status, spinning, if (fromStation != null) s.mlRefreshBtn else s.mlLiveTrainsButton) {
+                // Always tappable: every tap re-reads location (if automatic), the clock and the server.
+                if (vm != null && fromStation != null) vm.refreshNow(onLiveTrainsTap) else onLiveTrainsTap()
             }
         }
 
@@ -1576,7 +1553,24 @@ private fun MumbaiLocalDepartureSection(
             val listMode = rememberLocalListMode()
             val picked by vm.pickedTime.collectAsState()
             val speedSel by vm.speed.collectAsState()
-            LocalToolbar(vm, isRoute = toStation != null, listMode = listMode)
+            val acSel by vm.acOnly.collectAsState()
+            val nextSel by vm.nextOnly.collectAsState()
+            var lineFilter by remember(fromStation.code) { mutableStateOf<MlLine?>(null) }
+            val ctx = remember(fromStation.code) { speedCtx(fromStation) }
+            val transHarbour = remember(fromStation.code) {
+                netStationFor(fromStation)?.lines?.let { com.yatrain.app.services.local.NetLine.TRANSHARBOUR in it && com.yatrain.app.services.local.NetLine.HARBOUR !in it } == true }
+            val boardLines = if (toStation != null) listOf(fromStation.line)
+                else departures.map { it.line }.distinct().sortedBy { it.ordinal }.ifEmpty { listOf(fromStation.line) }
+            LocalToolbar(vm, isRoute = toStation != null, listMode = listMode, lines = boardLines, transHarbour = transHarbour,
+                lineFilter = lineFilter, onLine = { lineFilter = it })
+            if (toStation != null) {
+                val present by vm.speedsPresent.collectAsState()
+                val acPresent by vm.acPresent.collectAsState()
+                LocalFilterRow(vm, present - BwSpeed.ALL, acPresent)
+            } else {
+                val onLine = departures.filter { lineFilter == null || it.line == lineFilter }
+                LocalFilterRow(vm, onLine.map { it.speedAt(ctx) }.toSet() - BwSpeed.ALL, onLine.any { it.isAc })
+            }
             if (toStation != null) {
                 val rows by vm.betweenRows.collectAsState()
                 val bwLoading by vm.betweenLoading.collectAsState()
@@ -1624,9 +1618,11 @@ private fun MumbaiLocalDepartureSection(
                 }
             } else if (listMode.value) {
                 if (isLoadingLive && departures.isEmpty()) Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AppOrange) }
-                else LocalStationList(departures, speedSel, fromStation.code, fromStation.name, picked == null, onSelectDeparture, onTrackLive = onTrackLiveDep)
+                else LocalStationList(filterStationBoard(departures, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
+                    ctx, fromStation.code, fromStation.name, picked == null, onSelectDeparture, onTrackLive = onTrackLiveDep)
             } else {
-                MlIndicatorBoard(departures = departures, error = boardError, loading = isLoadingLive,
+                MlIndicatorBoard(departures = filterStationBoard(departures, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
+                    error = boardError, loading = isLoadingLive,
                     selectedDeparture = selectedDeparture, onSelect = onSelectDeparture)
             }
         } else if (routeOptions.isNotEmpty()) {
