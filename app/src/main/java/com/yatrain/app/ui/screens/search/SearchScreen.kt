@@ -202,22 +202,38 @@ fun SearchScreen(
                     }
                 }
             } else {
-                // No cached fix at all — show spinner and wait for a fresh one
+                // No cached fix in Play services. Android's own last-known fix (GPS / network) is often
+                // there when the fused one isn't: use it at once, then refresh.
+                val platformLast = platformLastKnown(context)
+                if (platformLast != null) mlViewModel.onLocationResult(platformLast.latitude, platformLast.longitude)
+                else mlViewModel.startLiveTrains()
+                // A fresh fix: HIGH accuracy (BALANCED never turns GPS on, so it returned nothing on
+                // phones without network location, leaving FROM empty), then Android's own provider.
                 val cts = CancellationTokenSource()
-                mlViewModel.startLiveTrains()
                 scope.launch {
-                    delay(15_000L)
+                    delay(25_000L)
                     cts.cancel()
                     if (mlViewModel.awaitingLocation.value) mlViewModel.stopAwaitingLocation()
                 }
+                val fallback = {
+                    platformCurrentLocation(context) { loc ->
+                        if (loc != null) mlViewModel.onLocationResult(loc.latitude, loc.longitude)
+                        else if (mlViewModel.awaitingLocation.value) mlViewModel.stopAwaitingLocation()
+                    }
+                }
                 fusedClient.getCurrentLocation(
-                    LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY, cts.token
+                    LocationRequest.PRIORITY_HIGH_ACCURACY, cts.token
                 ).addOnSuccessListener { loc ->
-                    if (loc != null) mlViewModel.onLocationResult(loc.latitude, loc.longitude)
-                    else mlViewModel.stopAwaitingLocation()
-                }.addOnFailureListener { mlViewModel.stopAwaitingLocation() }
+                    if (loc != null) mlViewModel.onLocationResult(loc.latitude, loc.longitude) else fallback()
+                }.addOnFailureListener { fallback() }
             }
-        }.addOnFailureListener { mlViewModel.stopAwaitingLocation() }
+        }.addOnFailureListener {
+            // Play services unavailable: Android's own location.
+            platformLastKnown(context)?.let { mlViewModel.onLocationResult(it.latitude, it.longitude) }
+                ?: platformCurrentLocation(context) { loc ->
+                    if (loc != null) mlViewModel.onLocationResult(loc.latitude, loc.longitude) else mlViewModel.stopAwaitingLocation()
+                }
+        }
     }
 
     val mlLocationLauncher = rememberLauncherForActivityResult(
@@ -4244,4 +4260,44 @@ private fun StationTrainRow(train: LiveTrainEntry, onTap: () -> Unit, trailing: 
         }
         trailing()
     }
+}
+
+// ── Android's own location (fallback when Play services has no fix) ───────────────
+
+/** The newest last-known fix from the GPS and network providers, or null. */
+@SuppressLint("MissingPermission")
+private fun platformLastKnown(context: android.content.Context): android.location.Location? {
+    val lm = context.getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return null
+    return listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)
+        .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+        .maxByOrNull { it.time }
+}
+
+/** One fresh fix from the best enabled provider (network first, it's quicker), or null after 20 s. */
+@SuppressLint("MissingPermission")
+private fun platformCurrentLocation(context: android.content.Context, done: (android.location.Location?) -> Unit) {
+    val lm = context.getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager
+        ?: return done(null)
+    val providers = listOf(android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.GPS_PROVIDER)
+        .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+    if (providers.isEmpty()) return done(null)
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    var finished = false
+    val finish: (android.location.Location?) -> Unit = { loc -> if (!finished) { finished = true; done(loc) } }
+    main.postDelayed({ finish(null) }, 20_000)
+    try {
+        for (p in providers) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                lm.getCurrentLocation(p, null, context.mainExecutor) { if (it != null) finish(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                lm.requestSingleUpdate(p, object : android.location.LocationListener {
+                    override fun onLocationChanged(location: android.location.Location) = finish(location)
+                    @Deprecated("Deprecated in Java") override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }, android.os.Looper.getMainLooper())
+            }
+        }
+    } catch (_: SecurityException) { finish(null) }
 }
