@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.yatrain.app.i18n.MlKitTranslator
 import com.yatrain.app.services.local.RailRadarBoard
 import com.yatrain.app.services.local.MumbaiLocalNetwork
+import com.yatrain.app.services.local.MumbaiTimetable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -210,18 +211,87 @@ class MumbaiLocalViewModel : ViewModel() {
             _boardError.value = null
         }
         boardStationCode = from.code
-        // A picked (future) time: the timetable for then — the live board only covers the next 2 h.
-        _pickedTime.value?.let { ms ->
+        // The whole service day from the bundled timetable (any day), with the live board laid over today.
+        if (com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] != null) {
+            val day = serviceDate(); val today = day == MumbaiTimetable.todayServiceDate()
             boardJob = viewModelScope.launch {
-                val gen = generateDepartures(from.code, null, minsOf(ms), maxResults = 200)
-                rawDepartures = gen
-                _departures.value = gen.withTranslatedNames()
-                _boardLabel.value = MlBoardLabel.Stale(from.name)
+                val tt = timetableDay(from, day)
+                if (tt == null) { legacyBoard(from); return@launch }
+                rawDepartures = tt
+                _departures.value = tt.withTranslatedNames()
+                _boardError.value = null
+                _boardLabel.value = MlBoardLabel.Timetable(from.name)
                 _isLoadingLive.value = false
+                if (!today) return@launch
+                val live = try { RailRadarBoard.fetch(from.code, from.line) } catch (_: RailRadarBoard.BoardException) { return@launch }
+                val merged = mergeLive(tt, live)
+                rawDepartures = merged
+                _departures.value = merged.withTranslatedNames()
+                val t = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata"))
+                _boardLabel.value = MlBoardLabel.Live(from.name, "%02d:%02d".format(t.hour, t.minute))
             }
             return
         }
-        boardJob = viewModelScope.launch {
+        boardJob = viewModelScope.launch { legacyBoard(from) }
+    }
+
+    /** Every local leaving [from] on service day [day], from the bundled timetable; null if it has none. */
+    private suspend fun timetableDay(from: MlStation, day: java.time.LocalDate): List<MlDeparture>? {
+        val codes = com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] ?: return null
+        val deps = MumbaiTimetable.departures(codes, day) ?: return null
+        val fast = Regex("\\bFAST\\b", RegexOption.IGNORE_CASE); val slow = Regex("\\bSLOW\\b", RegexOption.IGNORE_CASE)
+        val ac = Regex("\\bAC\\b", RegexOption.IGNORE_CASE)
+        val names = MumbaiTimetable.bookNow()?.names.orEmpty()
+        return deps.map { d ->
+            val t = d.train
+            MlDeparture(
+                destination = com.yatrain.app.services.local.RailRadarCodes.nameOf(t.dst).takeIf { it != t.dst } ?: names[t.dst] ?: t.dst,
+                destinationCode = t.dst, departureMins = d.stop.dep % 1440, platform = 0, line = from.line,
+                trainNumber = t.number, trainName = t.name.ifBlank { null }, expectedAtMs = d.atMs, scheduledAtMs = d.atMs,
+                isFast = when { fast.containsMatchIn(t.name) -> true; slow.containsMatchIn(t.name) -> false
+                    else -> MumbaiTimetable.isFast(t.number) },
+                isAc = ac.containsMatchIn(t.name))
+        }
+    }
+
+    /**
+     * Today's timetable with the live board laid over it: live platform, delay and expected time where the
+     * train is on the board. A train due in the next 2 h but missing from a board that looks complete isn't
+     * running today (Sunday timetable, mega block, cancelled), as iOS.
+     */
+    private fun mergeLive(tt: List<MlDeparture>, live: List<MlDeparture>): List<MlDeparture> {
+        val liveBy = live.filter { it.trainNumber != null }.associateBy { it.trainNumber!! }
+        val now = System.currentTimeMillis()
+        val due = tt.filter { d -> d.expectedAtMs?.let { (it - now) / 60_000 in 0..114 } == true }.mapNotNull { it.trainNumber }.toSet()
+        val complete = due.isNotEmpty() && due.count { it in liveBy } * 2 >= due.size
+        val known = tt.mapNotNull { it.trainNumber }.toSet()
+        val out = tt.mapNotNull { d ->
+            val lv = d.trainNumber?.let { liveBy[it] }
+            when {
+                lv != null -> lv.copy(isFast = lv.isFast ?: d.isFast, isAc = lv.isAc || d.isAc,
+                    expectedAtMs = lv.expectedAtMs ?: d.expectedAtMs, scheduledAtMs = d.scheduledAtMs)
+                complete && d.trainNumber in due -> null
+                else -> d
+            }
+        }
+        // In timetable order (the time each card shows); a late train stays with the coming ones until it leaves.
+        val day = MumbaiTimetable.todayServiceDate()
+        val extra = live.filter { it.trainNumber !in known }.map { it.copy(scheduledAtMs = MumbaiTimetable.atMs(day, it.departureMins)) }
+        return (out + extra).sortedWith(compareBy({ it.scheduledAtMs ?: it.expectedAtMs ?: Long.MAX_VALUE }, { it.trainNumber }))
+    }
+
+    /** The board without a bundled timetable: the live board, else the backup and generated ones. */
+    private suspend fun legacyBoard(from: MlStation) {
+        // A picked (future) time: the timetable for then — the live board only covers the next 2 h.
+        _pickedTime.value?.let { ms ->
+            val gen = generateDepartures(from.code, null, minsOf(ms), maxResults = 200)
+            rawDepartures = gen
+            _departures.value = gen.withTranslatedNames()
+            _boardLabel.value = MlBoardLabel.Stale(from.name)
+            _isLoadingLive.value = false
+            return
+        }
+        run {
             // Seed with offline timetable immediately — fast/slow trains are always correct here
             if (_departures.value.isEmpty()) {
                 val gen = generateDepartures(from.code, null, currentDayMinutes(), maxResults = 200)
@@ -344,11 +414,34 @@ class MumbaiLocalViewModel : ViewModel() {
     companion object { const val NEXT_MINS = 30 }
     private fun refreshBoardForSpeed() { /* station board filters in the UI */ }
 
-    /** A time well before now means the same time tomorrow (as iOS). */
+    // ── Day and time (as iOS): a service day runs 3 AM to 3 AM, up to a week ahead ──
+    /** Bumped on every new day or time, so the list folds its earlier trains and goes back to the top. */
+    private val _jumpToken = MutableStateFlow(0)
+    val jumpToken: StateFlow<Int> = _jumpToken.asStateFlow()
+    /** The service day on show. */
+    fun serviceDate(): java.time.LocalDate =
+        _pickedTime.value?.let { MumbaiTimetable.serviceDateOf(it) } ?: MumbaiTimetable.todayServiceDate()
+    /** Days after today's service day (0 = today). */
+    fun dayOffset(): Int =
+        java.time.temporal.ChronoUnit.DAYS.between(MumbaiTimetable.todayServiceDate(), serviceDate()).toInt()
+    /** Where the list opens: the picked time, else now. */
+    fun anchorMs(): Long = _pickedTime.value ?: System.currentTimeMillis()
+
+    /** A day and time to show (null = now). Now, give or take 2 minutes, is "now". */
     fun setTime(ms: Long?) {
-        _pickedTime.value = ms?.let { if (it < System.currentTimeMillis() - 3_600_000) it + 86_400_000 else it }
+        _pickedTime.value = ms?.takeUnless {
+            MumbaiTimetable.serviceDateOf(it) == MumbaiTimetable.todayServiceDate() &&
+                kotlin.math.abs(it - System.currentTimeMillis()) < 120_000
+        }
+        _jumpToken.value++
         val f = _fromStation.value; val t = _toStation.value
         if (f != null && t != null) loadBetween(f, t) else refreshBoard()
+    }
+
+    /** The next service day, from its first train. */
+    fun showNextDay() {
+        val d = serviceDate().plusDays(1)
+        setTime(d.atStartOfDay(MumbaiTimetable.IST).plusMinutes(MumbaiTimetable.DAY_START_MINS.toLong()).toInstant().toEpochMilli())
     }
 
     /** Refresh button: every tap re-reads location (when automatic), the clock and the server. */
@@ -382,16 +475,22 @@ class MumbaiLocalViewModel : ViewModel() {
             val tc = leg?.toCode ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code]?.firstOrNull() ?: to.code
             val rrFrom = leg?.let { listOf(fc) } ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[from.code] ?: listOf(from.code)
             val rrTo   = leg?.let { listOf(tc) } ?: com.yatrain.app.services.local.RailRadarCodes.forAppStation[to.code] ?: listOf(to.code)
-            // RailRadar's between-stations timetable is boarding-station exact; IRCTC only as a fallback.
-            val rrD   = async { runCatching { RailRadarBoard.between(rrFrom, rrTo) }.getOrDefault(emptyList()) }
-            val liveD = async { runCatching { RailRadarBoard.fetch(from.code, from.line) }.getOrDefault(emptyList()) }
-            val trains = rrD.await().ifEmpty { api.getBetweenTrains(fc, tc).getOrNull().orEmpty() }
+            // The whole day from the bundled timetable (any day). Without it, RailRadar's between-stations
+            // timetable (boarding-station exact), and IRCTC only as a last fallback.
+            val day = serviceDate(); val today = day == MumbaiTimetable.todayServiceDate()
+            val liveD = async { if (!today) emptyList() else runCatching { RailRadarBoard.fetch(from.code, from.line) }.getOrDefault(emptyList()) }
+            val trains = MumbaiTimetable.between(rrFrom, rrTo).ifEmpty {
+                runCatching { RailRadarBoard.between(rrFrom, rrTo) }.getOrDefault(emptyList())
+                    .ifEmpty { api.getBetweenTrains(fc, tc).getOrNull().orEmpty() }
+            }
             val board = liveD.await()
             val liveBy = board.filter { it.trainNumber != null }.associateBy { it.trainNumber!! }
-            val base = _pickedTime.value ?: System.currentTimeMillis()
-            val start = minsOf(base)
-            val zBase = java.time.Instant.ofEpochMilli(base).atZone(java.time.ZoneId.of("Asia/Kolkata"))
-            val dayIdx = zBase.dayOfWeek.value - 1                                // Mon=0
+            val now = System.currentTimeMillis()
+            val anchor = anchorMs()
+            val todayDate = java.time.LocalDate.now(MumbaiTimetable.IST)
+            val dayIdx = day.dayOfWeek.value - 1                                  // Mon=0
+            fun atOf(dep: Int) = MumbaiTimetable.atMs(day, dep)
+            fun nowAhead(dep: Int) = Math.floorDiv(atOf(dep) - now, 60_000L).toInt()
             val labels = listOf("M", "T", "W", "Th", "F", "Sa", "Su")
             // The service lists every train reaching the destination, boarding anywhere (Borivali → Vashi
             // returns CSMT/Thane/Panvel trains). Keep only trains that board at FROM and alight at TO.
@@ -409,29 +508,32 @@ class MumbaiLocalViewModel : ViewModel() {
             // window but missing from it isn't running (Sunday timetable, mega block, cancelled). As iOS.
             // Only when the board looks complete (most trains due here are on it), so a failed half of
             // Dadar's two boards (DR / DDR) never hides a whole line.
-            val due = trains.filter { t -> (t.sourceCode.isBlank() || t.sourceCode.uppercase() in fromCodes) &&
-                hhmm(t.departureTime)?.let { d -> d >= start && d - start < 115 } == true }.map { it.number }.toSet()
-            val onBoard = if (_pickedTime.value == null && due.isNotEmpty() && due.count { it in liveBy } * 2 >= due.size) liveBy.keys else null
+            val due = if (!today) emptySet() else trains.filter { t -> (t.sourceCode.isBlank() || t.sourceCode.uppercase() in fromCodes) &&
+                hhmm(t.departureTime)?.let { d -> nowAhead(d) in 0..114 } == true }.map { it.number }.toSet()
+            val onBoard = if (due.isNotEmpty() && due.count { it in liveBy } * 2 >= due.size) liveBy.keys else null
             val rows = trains.mapNotNull { t ->
                 if (!(t.number.length == 5 && t.number.startsWith("9"))) return@mapNotNull null      // locals only
                 if (t.sourceCode.isNotBlank() && t.sourceCode.uppercase() !in fromCodes) return@mapNotNull null
                 if (t.destinationCode.isNotBlank() && t.destinationCode.uppercase() !in toCodes) return@mapNotNull null
                 val dep = hhmm(t.departureTime) ?: return@mapNotNull null
-                val ahead = (dep - start + 1440) % 1440
+                val at = atOf(dep)
+                val ahead = Math.floorDiv(at - anchor, 60_000L).toInt()
+                val past = today && at < now - 60_000
+                val tomorrow = today && !past && java.time.Instant.ofEpochMilli(at).atZone(MumbaiTimetable.IST).toLocalDate() != todayDate
                 val runDays = if (t.runsOn.isEmpty()) emptyList() else labels.map { it in t.runsOn }
                 if (runDays.size == 7 && !runDays[dayIdx]) return@mapNotNull null
-                if (onBoard != null && dep >= start && ahead < 115 && t.number !in onBoard) return@mapNotNull null
+                if (onBoard != null && nowAhead(dep) in 0..114 && t.number !in onBoard) return@mapNotNull null
                 val arr = hhmm(t.arrivalTime)
                 val dur = arr?.let { ((it - dep + 1440) % 1440).takeIf { m -> m in 1..300 } }
                 val lv = liveBy[t.number]
                 val nameU = (t.name + " " + (lv?.trainName ?: "")).uppercase()
-                val fast = lv?.isFast ?: when { "FAST" in nameU -> true; "SLOW" in nameU -> false; else -> null }
+                val fast = lv?.isFast ?: when { "FAST" in nameU -> true; "SLOW" in nameU -> false; else -> MumbaiTimetable.isFast(t.number) }
                 val spd = when { "SEMI" in nameU -> BwSpeed.SEMI; fast == true -> BwSpeed.FAST; fast == false -> BwSpeed.SLOW
                     slowOnly -> BwSpeed.SLOW; else -> BwSpeed.ALL }
-                LocalTrainRow(t.number, t.name, t.departureTime, t.arrivalTime, ahead, dep < start, dur,
-                    lv?.platformText ?: "", lv?.delayMinutes ?: 0, lv != null && _pickedTime.value == null && lv.delayMinutes != null,
+                LocalTrainRow(t.number, t.name, t.departureTime, t.arrivalTime, ahead, tomorrow, dur,
+                    lv?.platformText ?: "", lv?.delayMinutes ?: 0, lv != null && today && lv.delayMinutes != null,
                     spd, "AC " in nameU || nameU.startsWith("AC"), runDays, fc, tc,
-                    t.terminus.ifBlank { t.destination.ifBlank { changeAt ?: to.name } }, changeAt)
+                    t.terminus.ifBlank { t.destination.ifBlank { changeAt ?: to.name } }, changeAt, at, past)
             }.distinctBy { it.number }
             _betweenAll.value = rows
             _speedsPresent.value = rows.map { it.speed }.toSet()
@@ -446,13 +548,14 @@ class MumbaiLocalViewModel : ViewModel() {
         var rows = all
         if (_speed.value != BwSpeed.ALL) rows = rows.filter { it.speed == _speed.value }
         if (_acOnly.value) rows = rows.filter { it.isAc }
-        if (_nextOnly.value) rows = rows.filter { !it.tomorrow && it.minutes <= NEXT_MINS }
+        if (_nextOnly.value) rows = rows.filter { it.minutes in 0..NEXT_MINS }
         if (_myTrainsOnly.value) rows = rows.filter { com.yatrain.app.services.favourites.TrainFavouritesStore.isFavourite(it.number) }
         fun arrival(r: LocalTrainRow) = r.minutes + (r.durationMin ?: 10_000)
         _betweenRows.value = when (_sort.value) {
-            BwSort.NEXT -> rows.sortedBy { it.minutes }
-            BwSort.ARRIVAL -> rows.sortedWith(compareBy({ arrival(it) }, { it.minutes }))
-            BwSort.FASTEST -> rows.sortedWith(compareBy({ it.durationMin ?: 10_000 }, { it.minutes }))
+            // The whole day in time order (the list opens at the chosen time); the other sorts from then on.
+            BwSort.NEXT -> rows.sortedWith(compareBy({ it.atMs }, { it.number }))
+            BwSort.ARRIVAL -> rows.filter { it.minutes >= 0 }.sortedWith(compareBy({ arrival(it) }, { it.minutes }))
+            BwSort.FASTEST -> rows.filter { it.minutes >= 0 }.sortedWith(compareBy({ it.durationMin ?: 10_000 }, { it.minutes }))
         }
     }
 
@@ -552,6 +655,10 @@ data class LocalTrainRow(
     val terminus: String,
     /** Set when the journey needs a change: the first leg ends here (the row's times are that leg's). */
     val changeAt: String? = null,
+    /** When it leaves, on the day on show (epoch ms). */
+    val atMs: Long = 0L,
+    /** Already left (today only). */
+    val past: Boolean = false,
 )
 
 /** The network station for an app station (its railway code first, then its name). */

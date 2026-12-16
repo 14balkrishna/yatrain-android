@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,6 +91,9 @@ import com.yatrain.app.ui.screens.subscription.SubscriptionViewModel
 import com.yatrain.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Screen
@@ -338,10 +342,29 @@ fun SearchScreen(
     }
 
     // ── Default search layout ─────────────────────────────────────────────────
+    val mlUseLocation = {
+        keyboardController?.hide(); focusManager.clearFocus()
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        mlViewModel.startLiveTrains()
+        if (hasPerm) tryGetMlLocation()
+        else mlLocationLauncher.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ))
+    }
+    val homeList = rememberLazyListState()
+    // Local tab, search card scrolled off the top: pin From ⇄ To and offer ↑ (as iOS).
+    val searchPinned by remember(homeTab) {
+        derivedStateOf { homeTab == HomeTab.MUMBAI_LOCAL && homeList.firstVisibleItemIndex >= 2 }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            state          = homeList,
             modifier       = Modifier.fillMaxSize().background(AppBackground),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            // Local tab: room at the end so the ↑ button never sits on the last train or "Next day's trains".
+            contentPadding = PaddingValues(bottom = if (homeTab == HomeTab.MUMBAI_LOCAL) 170.dp else 24.dp)
         ) {
             item {
                 val s = LocalStrings.current
@@ -378,22 +401,7 @@ fun SearchScreen(
                     onMlFromQueryChange     = { mlViewModel.onFromQueryChange(it) },
                     onMlToQueryChange       = { mlViewModel.onToQueryChange(it) },
                     onMlSwap                = { mlViewModel.swapStations() },
-                    onMlUseCurrentLocation  = {
-                        keyboardController?.hide(); focusManager.clearFocus()
-                        val hasPerm = ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.ACCESS_COARSE_LOCATION
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasPerm) {
-                            mlViewModel.startLiveTrains()
-                            tryGetMlLocation()
-                        } else {
-                            mlViewModel.startLiveTrains()
-                            mlLocationLauncher.launch(arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            ))
-                        }
-                    },
+                    onMlUseCurrentLocation  = mlUseLocation,
                     // TICKETS+ tab state
                     ticketsQuery        = query,
                     onTicketsQueryChange = { viewModel.onQueryChange(it) },
@@ -707,6 +715,35 @@ fun SearchScreen(
             }
         }
 
+        // Scrolled down the local board: From ⇄ To stays at the top…
+        androidx.compose.animation.AnimatedVisibility(
+            visible  = searchPinned,
+            enter    = androidx.compose.animation.slideInVertically { -it } + androidx.compose.animation.fadeIn(),
+            exit     = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            PinnedLocalSearch(
+                from = mlFromQuery, to = mlToQuery, canSwap = mlToStation != null,
+                onSwap = { mlViewModel.swapStations() }, onUseLocation = mlUseLocation,
+                // The fields themselves live in the search card: back up to it to type.
+                onEdit = { scope.launch { homeList.animateScrollToItem(1) } })
+        }
+        // …and ↑ goes back to the top.
+        androidx.compose.animation.AnimatedVisibility(
+            visible  = searchPinned,
+            enter    = androidx.compose.animation.scaleIn() + androidx.compose.animation.fadeIn(),
+            exit     = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 112.dp)
+        ) {
+            val label = tr("ml.back_to_top")
+            Box(Modifier.size(46.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(AppNavy)
+                    .clickable(onClickLabel = label) { scope.launch { homeList.animateScrollToItem(0) } }
+                    .semantics { contentDescription = label },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.KeyboardArrowUp, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+        }
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier  = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
@@ -746,6 +783,46 @@ fun SearchScreen(
                 onSeeRouteOnMap(r.mapLink() + ("plan" to "1"))
             }
         )
+    }
+}
+
+/** "FROM" → "From": the label as ghost text (other languages' labels are already in sentence form). */
+private fun ghostLabel(label: String, lang: String): String =
+    if (lang == "en") label.lowercase().replaceFirstChar { it.uppercase() } else label
+
+/** The compact From ⇄ To bar pinned at the top while the local board is scrolled (as iOS). */
+@Composable
+private fun PinnedLocalSearch(from: String, to: String, canSwap: Boolean, onSwap: () -> Unit,
+                              onUseLocation: () -> Unit, onEdit: () -> Unit) {
+    val s = LocalStrings.current
+    Column(Modifier.fillMaxWidth().shadow(8.dp).background(Color.White)
+        .windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            @Composable
+            fun field(label: String, value: String, m: Modifier) {
+                Row(m.clip(RoundedCornerShape(12.dp)).border(1.dp, if (value.isNotBlank()) AppNavy.copy(alpha = 0.5f) else Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
+                    .clickable(onClickLabel = label, onClick = onEdit).padding(horizontal = 10.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.LocationOn, null, tint = AppNavy, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(value.ifBlank { ghostLabel(label, s.langCode) }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = if (value.isBlank()) Color(0xFF9CA3AF) else Color(0xFF1F2937))
+                }
+            }
+            field(s.fromLabel, from, Modifier.weight(1f))
+            Box(Modifier.size(34.dp).clip(CircleShape).background(if (canSwap) AppNavy else Color(0xFF9CA3AF))
+                .clickable(enabled = canSwap, onClick = onSwap), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            field(s.toLabel, to, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.clip(RoundedCornerShape(50.dp)).background(Color(0xFFEEF2FF)).clickable(onClick = onUseLocation)
+            .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(Icons.Filled.LocationOn, null, tint = AppNavy, modifier = Modifier.size(14.dp))
+            Text(s.mlUseCurrentLocation, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
+        }
     }
 }
 
@@ -884,9 +961,10 @@ fun TabbedSearchCard(
                     StationInputField(
                         query    = mlFromQuery,
                         label    = s.fromLabel,
-                        hint     = s.mlStationHint,
+                        hint     = ghostLabel(s.fromLabel, s.langCode),
                         onChange = onMlFromQueryChange,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        ghost    = true
                     )
                     Box(
                         modifier = Modifier
@@ -904,9 +982,10 @@ fun TabbedSearchCard(
                     StationInputField(
                         query    = mlToQuery,
                         label    = s.toLabel,
-                        hint     = s.mlToStationHint,
+                        hint     = ghostLabel(s.toLabel, s.langCode),
                         onChange = onMlToQueryChange,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        ghost    = true
                     )
                 }
                 // ── Use current location chip ─────────────────────────────────
@@ -1018,9 +1097,36 @@ private fun StationInputField(
     onChange: (String) -> Unit,
     imeAction: ImeAction = ImeAction.Next,
     onImeAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** From / To as the ghost text: one line, no label above, so a shorter field (Local tab, as iOS). */
+    ghost: Boolean = false
 ) {
     val borderColor = if (query.isNotEmpty()) AppNavy.copy(alpha = 0.5f) else Color(0xFFE5E7EB)
+    if (ghost) {
+        Row(modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                .background(Color.White).padding(start = 10.dp, end = 4.dp, top = 11.dp, bottom = 11.dp)
+                .semantics { contentDescription = label },
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.LocationOn, null, tint = AppNavy, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            BasicTextField(
+                value = query, onValueChange = onChange, singleLine = true,
+                textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1F2937)),
+                cursorBrush = SolidColor(AppNavy),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardActions = KeyboardActions(onSearch = { onImeAction?.invoke() }, onDone = { onImeAction?.invoke() },
+                    onGo = { onImeAction?.invoke() }),
+                modifier = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    Box { if (query.isEmpty()) Text(hint, fontSize = 14.sp, color = Color(0xFF9CA3AF), maxLines = 1); inner() }
+                })
+            if (query.isNotEmpty()) Icon(Icons.Filled.Clear, contentDescription = "Clear", tint = Color(0xFFB0B7C3),
+                modifier = Modifier.size(18.dp).clickable(interactionSource = remember { MutableInteractionSource() },
+                    indication = null) { onChange("") })
+            Spacer(Modifier.width(2.dp))
+        }
+        return
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -1581,8 +1687,22 @@ private fun MumbaiLocalDepartureSection(
                 netStationFor(fromStation)?.lines?.let { com.yatrain.app.services.local.NetLine.TRANSHARBOUR in it && com.yatrain.app.services.local.NetLine.HARBOUR !in it } == true }
             val boardLines = if (toStation != null) listOf(fromStation.line)
                 else departures.map { it.line }.distinct().sortedBy { it.ordinal }.ifEmpty { listOf(fromStation.line) }
-            LocalToolbar(vm, isRoute = toStation != null, listMode = listMode, lines = boardLines, transHarbour = transHarbour,
-                lineFilter = lineFilter, onLine = { lineFilter = it })
+            // The whole day (as iOS): where the list opens, which day, and the next day's button.
+            val jump by vm.jumpToken.collectAsState()
+            val dayOffset = remember(picked) { vm.dayOffset() }
+            val anchorMs = picked ?: remember(nowMins) { System.currentTimeMillis() }
+            val dayView = DayView(anchorMs = anchorMs, liveDay = dayOffset == 0, nowLine = picked == null,
+                hourHeaders = vm.sort.collectAsState().value == BwSort.NEXT,
+                resetKey = Triple(fromStation.code, toStation?.code, jump),
+                onNextDay = if (dayOffset < com.yatrain.app.services.local.MumbaiTimetable.MAX_DAYS - 1) vm::showNextDay else null)
+            // A new day or time from the bottom of the list: back up to the toolbar.
+            val toolbarReq = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            var seenJump by remember { mutableIntStateOf(jump) }
+            LaunchedEffect(jump) { if (jump != seenJump) { seenJump = jump; toolbarReq.bringIntoView() } }
+            Box(Modifier.bringIntoViewRequester(toolbarReq)) {
+                LocalToolbar(vm, isRoute = toStation != null, listMode = listMode, lines = boardLines, transHarbour = transHarbour,
+                    lineFilter = lineFilter, onLine = { lineFilter = it })
+            }
             if (toStation != null) {
                 val present by vm.speedsPresent.collectAsState()
                 val acPresent by vm.acPresent.collectAsState()
@@ -1590,6 +1710,11 @@ private fun MumbaiLocalDepartureSection(
             } else {
                 val onLine = departures.filter { lineFilter == null || it.line == lineFilter }
                 LocalFilterRow(vm, onLine.map { it.speedAt(ctx) }.toSet() - BwSpeed.ALL, onLine.any { it.isAc })
+            }
+            if (dayOffset > 0) Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Outlined.CalendarMonth, null, tint = AppOrange, modifier = Modifier.size(16.dp).padding(top = 1.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(trf("ml.day_note", dayTitle(vm.serviceDate(), s.langCode)), fontSize = 12.5.sp, color = Color(0xFF4B5563))
             }
             if (toStation != null) {
                 val rows by vm.betweenRows.collectAsState()
@@ -1627,8 +1752,9 @@ private fun MumbaiLocalDepartureSection(
                     ))
                 }
                 if (listMode.value) LocalRouteList(rows, bwLoading, picked == null, fromStation, toStation, openRow, onTrackLive = onTrackLive,
-                    emptyText = if (mineSel) tr("bw.my_trains_empty") else null)
-                else MlIndicatorBoard(rows.map { it.asDeparture(fromStation.line) }, null, bwLoading, null) { d ->
+                    emptyText = if (mineSel) tr("bw.my_trains_empty") else null, day = dayView)
+                else MlIndicatorBoard(rows.filter { it.atMs == 0L || it.atMs >= anchorMs - 60_000 }.take(80)
+                    .map { it.asDeparture(fromStation.line) }, null, bwLoading, null) { d ->
                     rows.firstOrNull { it.number == d.trainNumber }?.let(openRow) ?: onSelectDeparture(d) }
                 // Journey options with changes + fare (unchanged)
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1639,11 +1765,13 @@ private fun MumbaiLocalDepartureSection(
                 }
             } else if (listMode.value) {
                 if (isLoadingLive && departures.isEmpty()) Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AppOrange) }
-                else LocalStationList(filterStationBoard(boardDeps, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
+                else LocalStationList(filterStationBoard(boardDeps, lineFilter, speedSel, acSel, nextSel, ctx, nowMins, anchorMs),
                     ctx, fromStation.code, fromStation.name, picked == null, onSelectDeparture, onTrackLive = onTrackLiveDep,
-                    emptyText = if (mineSel) tr("bw.my_trains_empty") else null)
+                    emptyText = if (mineSel) tr("bw.my_trains_empty") else null, day = dayView)
             } else {
-                MlIndicatorBoard(departures = filterStationBoard(boardDeps, lineFilter, speedSel, acSel, nextSel, ctx, nowMins),
+                // The LED board: what leaves from the chosen time on.
+                MlIndicatorBoard(departures = filterStationBoard(boardDeps, lineFilter, speedSel, acSel, nextSel, ctx, nowMins, anchorMs)
+                    .filter { (it.expectedAtMs ?: Long.MAX_VALUE) >= anchorMs - 60_000 }.take(80),
                     error = boardError, loading = isLoadingLive,
                     selectedDeparture = selectedDeparture, onSelect = onSelectDeparture)
             }

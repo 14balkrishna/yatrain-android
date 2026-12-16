@@ -12,6 +12,12 @@
 package com.yatrain.app.ui.screens.search
 
 import android.content.Context
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import com.yatrain.app.services.local.MumbaiTimetable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -199,7 +205,7 @@ fun LocalToolbar(vm: MumbaiLocalViewModel, isRoute: Boolean, listMode: MutableSt
         // 🕐 Now ⌄
         Row(pill.height(40.dp).clickable { picking = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Schedule, null, tint = Navy, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp))
-            Text(picked?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalTime().toString().take(5).to12Hour() } ?: tr("bw.now"),
+            Text(picked?.let { timeChipText(it, LocalStrings.current.langCode) } ?: tr("bw.now"),
                 fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Navy, maxLines = 1, softWrap = false)
             Icon(Icons.Filled.KeyboardArrowDown, tr("bw.pick_time"), tint = Navy, modifier = Modifier.size(17.dp))
         }
@@ -213,15 +219,53 @@ fun LocalToolbar(vm: MumbaiLocalViewModel, isRoute: Boolean, listMode: MutableSt
         val now = LocalTime.now(IST)
         val init = picked?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalTime() } ?: now
         val state = rememberTimePickerState(init.hour, init.minute, is24Hour = false)
+        // The day too (today and the next 6), as iOS: a service day runs 3 AM to 3 AM.
+        val today = MumbaiTimetable.todayServiceDate()
+        var dayIdx by remember { mutableIntStateOf(vm.dayOffset().coerceIn(0, MumbaiTimetable.MAX_DAYS - 1)) }
+        val lang = LocalStrings.current.langCode
         AlertDialog(onDismissRequest = { picking = false },
             title = { Text(tr("bw.pick_time")) },
-            text = { TimePicker(state) },
+            text = { Column {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    (0 until MumbaiTimetable.MAX_DAYS).forEach { i ->
+                        val on = i == dayIdx
+                        Text(dayLabel(today.plusDays(i.toLong()), i, lang), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (on) Color.White else Navy, maxLines = 1, softWrap = false,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Navy else Color(0xFFEEF1F6))
+                                .clickable { dayIdx = i }.padding(horizontal = 12.dp, vertical = 7.dp))
+                    }
+                }
+                TimePicker(state)
+            } },
             confirmButton = { TextButton(onClick = {
-                val d = java.time.LocalDate.now(IST).atTime(state.hour, state.minute).atZone(IST).toInstant().toEpochMilli()
+                val d = MumbaiTimetable.atMs(today.plusDays(dayIdx.toLong()), state.hour * 60 + state.minute)
                 vm.setTime(d); picking = false }) { Text(tr("bw.done")) } },
             dismissButton = { TextButton(onClick = { vm.setTime(null); picking = false }) { Text(tr("bw.reset_now")) } })
     }
 }
+
+/** "Today", "Tomorrow", then "Sat 19". */
+private fun dayLabel(date: java.time.LocalDate, offset: Int, lang: String): String = when (offset) {
+    0 -> com.yatrain.app.i18n.AndroidExtraStrings.t("today", lang)
+    1 -> com.yatrain.app.i18n.IosStrings.t("bw.tomorrow", lang).replaceFirstChar { it.uppercase() }
+    else -> date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale(lang)) + " " + date.dayOfMonth
+}
+
+/** The time chip: "9:18 PM", "Tomorrow 9:18 PM", "Fri 9:18 PM". */
+private fun timeChipText(ms: Long, lang: String): String {
+    val time = Instant.ofEpochMilli(ms).atZone(IST).toLocalTime().toString().take(5).to12Hour()
+    val date = MumbaiTimetable.serviceDateOf(ms)
+    return when (val off = java.time.temporal.ChronoUnit.DAYS.between(MumbaiTimetable.todayServiceDate(), date).toInt()) {
+        0 -> time
+        1 -> dayLabel(date, off, lang) + " " + time
+        else -> date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale(lang)) + " " + time
+    }
+}
+
+/** "Fri, 18 Dec" for the day note. */
+fun dayTitle(date: java.time.LocalDate, lang: String): String =
+    date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale(lang)))
 
 /** All · Next · Slow · Fast · Semi · AC — a speed or AC chip only when such trains are here. */
 @Composable
@@ -383,6 +427,8 @@ private fun CompactTrainCard(
     onOpen: () -> Unit,
     onTrackLive: (() -> Unit)?,
     favourite: (() -> FavouriteTrain)?,
+    /** In place of the live position: "Already left" or "Scheduled" (another day). */
+    status: String? = null,
 ) {
     val lang = LocalStrings.current.langCode
     var expanded by remember { mutableStateOf(false) }
@@ -418,7 +464,14 @@ private fun CompactTrainCard(
                     }
                     Box(Modifier.padding(horizontal = 8.dp).size(1.dp, 20.dp)
                         .background(if (ladies) CardPink.copy(alpha = 0.3f) else Color(0xFFE3E7EE)))
-                    Box(Modifier.width(RightWidth)) { PositionLine(number, positionName, minsAway, atCodes, atMs, timetableNear) }
+                    Box(Modifier.width(RightWidth)) {
+                        if (status != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(IconGap), contentAlignment = Alignment.CenterStart) {
+                                Icon(Icons.Filled.MyLocation, null, tint = Zinc400, modifier = Modifier.size(12.dp))
+                            }
+                            Text(status, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Zinc400, maxLines = 1)
+                        } else PositionLine(number, positionName, minsAway, atCodes, atMs, timetableNear)
+                    }
                 }
                 // "98550 : VASHI - CSMT" — the number in grey, the train's own ends in black, across the card.
                 val no = trainLine.substringBefore(" : ", "")
@@ -595,31 +648,39 @@ private fun PositionLine(number: String?, fallbackName: String, minsAway: Int?, 
 // ── Route mode: trains between FROM and TO ─────────────────────────────────────
 
 @Composable
-fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null, emptyText: String? = null) {
+fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null, emptyText: String? = null,
+                   day: DayView? = null) {
     val lang = LocalStrings.current.langCode
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         when {
             loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-            rows.isEmpty() -> Text(emptyText ?: AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
-            else -> rows.forEach { r -> key(r.number) { RouteCard(r, countdown, from, to, lang, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } } }
+            rows.isEmpty() -> Text(emptyText ?: if (day != null) tr("ml.no_trains_route") else AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+            day != null && rows.any { it.atMs > 0 } -> DayList(rows, { it.atMs }, { it.number }, day) { r ->
+                RouteCard(r, countdown, from, to, lang, day.liveDay, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } }
+            else -> rows.forEach { r -> key(r.number) { RouteCard(r, countdown, from, to, lang, true, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } } }
         }
     }
 }
 
 @Composable
-private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to: MlStation, lang: String, onTrackLive: (() -> Unit)? = null, onOpen: () -> Unit) {
+private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to: MlStation, lang: String, liveDay: Boolean, onTrackLive: (() -> Unit)? = null, onOpen: () -> Unit) {
     val dest = StationNameL10n.name(r.changeAt ?: to.name, lang)
     // As the station board: the train's own ends — "98550 : VASHI - CSMT"
     val line = r.number + (r.name.takeIf { it.isNotBlank() }?.let { " : " + trainEnds(it, lang) } ?: "")
     val strip = stripStyle(r.name, r.speed, lang)
-    val countdownText = when { r.tomorrow -> tr("bw.tomorrow"); !countdown -> null; r.minutes == 0 -> tr("live.due_now"); else -> trf("bw.in_min", r.minutes) }
+    // Minutes from now (the row's own minutes count from the chosen time).
+    val fromNow = if (r.atMs > 0) Math.floorDiv(r.atMs - System.currentTimeMillis(), 60_000L).toInt() else r.minutes
+    val countdownText = when { r.past || !liveDay -> null; r.tomorrow -> tr("bw.tomorrow"); !countdown -> null; r.minutes <= 0 -> tr("live.due_now"); else -> trf("bw.in_min", r.minutes) }
     CompactTrainCard(
         strip = strip, time = r.departure.to12Hour(), destination = dest, isAc = r.isAc, trainLine = line,
         a11y = listOfNotNull(r.departure.to12Hour(), countdownText, dest, strip.first, if (r.isAc) "AC" else null, line).joinToString(", "),
         number = r.number, positionName = r.name.ifBlank { "Local ${r.number}" },
-        minsAway = if (r.tomorrow) Int.MAX_VALUE else r.minutes, atCodes = railCodes(r.fromCode), atMs = nextAtMs(r.departure, r.tomorrow),
+        minsAway = if (r.tomorrow || !liveDay) Int.MAX_VALUE else fromNow, atCodes = railCodes(r.fromCode),
+        atMs = if (r.atMs > 0) r.atMs else nextAtMs(r.departure, r.tomorrow),
         timetableNear = null, platform = r.platform, delay = r.delay,
+        status = when { !liveDay -> tr("ml.pos.scheduled"); fromNow < -120 -> tr("ml.pos.left"); else -> null },
         loadStops = {
+            MumbaiTimetable.stopNames(r.number, listOf(r.fromCode), r.toCode)?.let { return@CompactTrainCard it }
             val live = RailRadarLive.fetch(r.number)
             val a = live?.stations?.indexOfFirst { it.code.equals(r.fromCode, true) } ?: -1
             val b = live?.stations?.indexOfFirst { it.code.equals(r.toCode, true) } ?: -1
@@ -658,18 +719,20 @@ fun offlineStops(a: com.yatrain.app.services.local.NetStation?, b: com.yatrain.a
 
 // ── Station mode: departures as cards (the default view) ───────────────────────
 
-/** Minutes until [d] leaves (live expected time when known). */
+/** Minutes until [d] leaves (live expected time when known); below zero once it has gone (full-day board). */
 fun minsAhead(d: MlDeparture, nowMins: Int): Int =
-    d.expectedAtMs?.let { maxOf(0, ((it - System.currentTimeMillis()) / 60_000).toInt()) }
+    d.expectedAtMs?.let { Math.floorDiv(it - System.currentTimeMillis(), 60_000L).toInt().let { m -> if (m >= -1) maxOf(0, m) else m } }
         ?: ((d.departureMins - nowMins + 1440) % 1440).let { if (it > 1440 - 90) 0 else it }
 
 /** The station board after the line, speed, AC and Next filters. */
 fun filterStationBoard(departures: List<MlDeparture>, line: MlLine?, speed: BwSpeed, acOnly: Boolean, nextOnly: Boolean,
-                       ctx: SpeedCtx, nowMins: Int): List<MlDeparture> = departures.filter { d ->
+                       ctx: SpeedCtx, nowMins: Int, anchorMs: Long? = null): List<MlDeparture> = departures.filter { d ->
     (line == null || d.line == line) &&
     (speed == BwSpeed.ALL || d.speedAt(ctx) == speed) &&
     (!acOnly || d.isAc) &&
-    (!nextOnly || minsAhead(d, nowMins) <= MumbaiLocalViewModel.NEXT_MINS)
+    (!nextOnly || (if (anchorMs != null && d.expectedAtMs != null)
+        Math.floorDiv(d.expectedAtMs - anchorMs, 60_000L) in -1..MumbaiLocalViewModel.NEXT_MINS.toLong()
+        else minsAhead(d, nowMins) in 0..MumbaiLocalViewModel.NEXT_MINS))
 }
 
 @Composable
@@ -682,13 +745,18 @@ fun LocalStationList(
     onTap:        (MlDeparture) -> Unit,
     onTrackLive:  ((MlDeparture) -> Unit)? = null,
     emptyText:    String? = null,
+    day:          DayView? = null,
 ) {
     val lang = LocalStrings.current.langCode
     var nowMins by remember { mutableIntStateOf(currentDayMinutes()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMins = currentDayMinutes() } }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (departures.isEmpty()) Text(emptyText ?: tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
-        departures.forEach { d ->
+        else if (day != null && departures.all { it.expectedAtMs != null })
+            DayList(departures, { it.scheduledAtMs ?: it.expectedAtMs!! }, { it.trainNumber ?: "${it.departureMins}-${it.destinationCode}" }, day,
+                leavesMs = { maxOf(it.expectedAtMs!!, it.scheduledAtMs ?: 0L) }) { d ->
+                StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive, day.liveDay) }
+        else departures.forEach { d ->
             key(d.trainNumber ?: "${d.departureMins}-${d.destinationCode}") {
                 StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive)
             }
@@ -696,10 +764,115 @@ fun LocalStationList(
     }
 }
 
+/** How the day's list is shown: where it opens, whether it's today, and where it goes next. */
+data class DayView(
+    /** Where the list opens: the picked time, else now. */
+    val anchorMs: Long,
+    /** Today (live positions, the Now line); false for another day's timetable. */
+    val liveDay: Boolean,
+    /** The red Now line between gone and coming trains (today at the current time). */
+    val nowLine: Boolean,
+    /** An hour heading whenever the hour changes (time order only). */
+    val hourHeaders: Boolean,
+    /** A new station, day or time: earlier trains fold away again. */
+    val resetKey: Any,
+    /** The next day's trains (null on the last day the picker offers). */
+    val onNextDay: (() -> Unit)?,
+)
+
+private const val DayPage = 40
+
+/**
+ * A whole day's trains, as iOS: the list opens at [DayView.anchorMs] with the earlier ones folded away
+ * ("Show N earlier trains"), an hour heading when the hour changes, a red "Now" line between gone and
+ * coming trains, and "Last train of the day" with the next day's button at the end. Cards are added
+ * [DayPage] at a time as the list is scrolled, so a station with 800 trains a day stays quick.
+ */
+@Composable
+private fun <T> DayList(items: List<T>, atMs: (T) -> Long, keyOf: (T) -> Any, day: DayView,
+                        leavesMs: (T) -> Long = atMs, card: @Composable (T) -> Unit) {
+    // [items] come in timetable order ([atMs], the time on the card); [leavesMs] is when it actually leaves
+    // (later for a late train), which decides whether it has gone.
+    val cut = day.anchorMs - 60_000
+    val earlier = remember(items, cut) { items.filter { leavesMs(it) < cut } }
+    val later = remember(items, cut) { items.filter { leavesMs(it) >= cut } }
+    var revealed by remember(day.resetKey) { mutableIntStateOf(0) }
+    var limit by remember(day.resetKey) { mutableIntStateOf(DayPage) }
+    val shownEarlier = earlier.takeLast(revealed.coerceAtMost(earlier.size))
+    if (earlier.isNotEmpty()) {
+        val more = earlier.size - shownEarlier.size
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (more > 0) DayCapsule(trf("ml.earlier", more), Icons.Filled.KeyboardArrowUp, Modifier.weight(1f)) {
+                revealed = (shownEarlier.size + 50).coerceAtMost(earlier.size) }
+            if (shownEarlier.isNotEmpty()) DayCapsule(tr("ml.hide_earlier"), Icons.Filled.KeyboardArrowDown,
+                if (more > 0) Modifier else Modifier.weight(1f)) { revealed = 0 }
+        }
+    }
+    var lastHour = -1
+    val shown = shownEarlier + later.take(limit)
+    shown.forEachIndexed { i, it ->
+        if (day.nowLine && i == shownEarlier.size && shownEarlier.isNotEmpty()) NowLine()
+        if (day.hourHeaders) {
+            val h = Instant.ofEpochMilli(atMs(it)).atZone(IST).hour
+            if (h != lastHour) { HourHeader(h); lastHour = h }
+        }
+        key(keyOf(it)) {
+            val past = day.liveDay && leavesMs(it) < System.currentTimeMillis() - 60_000
+            Box(Modifier.alpha(if (past) 0.55f else 1f)) { card(it) }
+        }
+    }
+    if (later.size > limit) {
+        // Near the bottom of the screen: the next cards.
+        val screenH = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+        Box(Modifier.fillMaxWidth().height(1.dp).onGloballyPositioned { c ->
+            if (c.positionInWindow().y < screenH * 1.6f && later.size > limit) limit += DayPage })
+    } else Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("ml.day_end"), fontSize = 13.sp, color = Zinc500)
+        day.onNextDay?.let { next ->
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Navy).clickable(onClick = next)
+                .padding(horizontal = 18.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("ml.next_day"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.ArrowForward, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayCapsule(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    Row(modifier.height(40.dp).clip(RoundedCornerShape(50)).background(Color.White)
+            .border(1.dp, Color(0xFFDDE2EC), RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Icon(icon, null, tint = Navy, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Navy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** "4 PM ────────" */
+@Composable
+private fun HourHeader(h: Int) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("${if (h % 12 == 0) 12 else h % 12} ${if (h < 12) "AM" else "PM"}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Zinc500)
+        Spacer(Modifier.width(10.dp)); Box(Modifier.weight(1f).height(1.dp).background(Color(0xFFDDE2EC)))
+    }
+}
+
+/** "● Now ────────" in red, between the trains that have gone and the ones to come. */
+@Composable
+private fun NowLine() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(LiveRed)); Spacer(Modifier.width(6.dp))
+        Text(tr("ml.now_marker"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LiveRed)
+        Spacer(Modifier.width(8.dp)); Box(Modifier.weight(1f).height(1.5.dp).background(LiveRed))
+    }
+}
+
 @Composable
 private fun StationDepartureCard(
     d: MlDeparture, ctx: SpeedCtx, fromCode: String, fromName: String, countdown: Boolean, nowMins: Int, lang: String,
-    onTap: (MlDeparture) -> Unit, onTrackLive: ((MlDeparture) -> Unit)?
+    onTap: (MlDeparture) -> Unit, onTrackLive: ((MlDeparture) -> Unit)?, liveDay: Boolean = true
 ) {
     // Timetable rows (no train number): where the timetable puts the train.
     val near = remember(fromCode, d.destinationCode, d.departureMins, nowMins) {
@@ -710,7 +883,7 @@ private fun StationDepartureCard(
     val line = d.trainNumber?.let { no -> no + (d.trainName?.takeIf { it.isNotBlank() }?.let { " : " + trainEnds(it, lang) } ?: "") }
         ?: tr("bw.timetable")
     val strip = stripStyle(d.trainName ?: "", d.speedAt(ctx), lang)
-    val countdownText = if (!countdown) null else if (ahead == 0) tr("live.due_now") else trf("bw.in_min", ahead)
+    val countdownText = if (!countdown || !liveDay || ahead < 0) null else if (ahead == 0) tr("live.due_now") else trf("bw.in_min", ahead)
     // "4:32 PM", as the design (departureStr is the board's compact "4:32P").
     val time = "%d:%02d %s".format((d.departureMins / 60 % 12).let { if (it == 0) 12 else it }, d.departureMins % 60,
         if (d.departureMins / 60 % 24 < 12) "AM" else "PM")
@@ -718,9 +891,12 @@ private fun StationDepartureCard(
         strip = strip, time = time, destination = dest, isAc = d.isAc, trainLine = line,
         a11y = listOfNotNull(time, countdownText, dest, strip.first, if (d.isAc) "AC" else null, line).joinToString(", "),
         number = d.trainNumber, positionName = d.trainName?.takeIf { it.isNotBlank() } ?: "Local ${d.trainNumber}",
-        minsAway = ahead, atCodes = railCodes(fromCode), atMs = d.expectedAtMs, timetableNear = near,
+        minsAway = if (liveDay) ahead else Int.MAX_VALUE, atCodes = railCodes(fromCode), atMs = d.expectedAtMs, timetableNear = near,
         platform = d.platformText ?: d.platform.takeIf { it > 0 }?.toString(), delay = d.delayMinutes ?: 0,
+        status = when { !liveDay -> tr("ml.pos.scheduled"); ahead < -120 -> tr("ml.pos.left"); else -> null },
         loadStops = {
+            // The train's own stops from the bundled timetable, else the line's.
+            d.trainNumber?.let { MumbaiTimetable.stopNames(it, railCodes(fromCode)) }?.let { return@CompactTrainCard it }
             // From here to where the train ends (offline network).
             offlineStops(MumbaiLocalNetwork.find(fromName) ?: MumbaiLocalNetwork.find(fromCode),
                          MumbaiLocalNetwork.find(StationNameL10n.display(d.destination)) ?: MumbaiLocalNetwork.find(d.destination)

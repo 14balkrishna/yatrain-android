@@ -52,7 +52,8 @@ data class MlDeparture(
     val expectedAtMs: Long? = null,  // expected departure (epoch ms)
     val isFast: Boolean? = null,     // from the train name/type when it says FAST/SLOW; null = not stated
     val isAc: Boolean = false,
-    val platformText: String? = null // platform as RailRadar gives it ("4", "4A"); null = not announced
+    val platformText: String? = null, // platform as RailRadar gives it ("4", "4A"); null = not announced
+    val scheduledAtMs: Long? = null  // full-day board: the timetabled departure on the day on show (epoch ms)
 ) {
     val departureStr: String
         get() = minsTo12h(departureMins)
