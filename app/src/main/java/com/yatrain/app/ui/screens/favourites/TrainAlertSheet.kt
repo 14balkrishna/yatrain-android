@@ -6,6 +6,9 @@
 
 package com.yatrain.app.ui.screens.favourites
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.yatrain.app.ui.screens.search.to12Hour
 
 import android.Manifest
@@ -506,7 +509,31 @@ fun FavouriteTrainsScreen(onBack: () -> Unit) {
 
 /** Favourites (♡ on cards) and the My Trains filter. Off for now (user feedback, Dec 2026);
  *  saved favourites and their alerts are kept, only the buttons are hidden. As iOS's FavouritesFeature. */
-object FavouritesFeature { const val enabled = false }
+object FavouritesFeature {
+    const val enabled = false
+    /** The blue ♥ on local train cards (Fav | Stops | Live) and the My Trains filter: back on (Dec 2026). */
+    const val onLocalCards = true
+}
+
+/** The local card's blue ♥ icon (Fav | Stops | Live): saves the train and opens its alert sheet; filled once saved. */
+@Composable
+fun FavouriteCardIcon(number: String, make: () -> FavouriteTrain, modifier: Modifier = Modifier, icon: @Composable (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(Unit) { TrainFavouritesStore.load(context) }
+    val favs by TrainFavouritesStore.favourites.collectAsState()
+    val fav = favs.any { it.number == number }
+    var sheet by remember { mutableStateOf<FavouriteTrain?>(null) }
+    val label = tr(if (fav) "fav.a11y_on" else "fav.a11y_off")
+    Box(modifier.clickable(onClickLabel = label, indication = null,
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        val t = TrainFavouritesStore.favourite(number) ?: make()
+        TrainFavouritesStore.addFavourite(context, t)
+        sheet = t
+    }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) { icon(fav) }
+    sheet?.let { t -> TrainAlertSheet(t) { sheet = null } }
+}
 
 @Composable
 fun FavouriteHeartButton(number: String, make: () -> FavouriteTrain) =

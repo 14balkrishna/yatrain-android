@@ -38,6 +38,8 @@ fun ProBannerCard(
     val s            = LocalStrings.current
     val tier         by viewModel.tier.collectAsStateWithLifecycle()
     val isPro        = tier == SubscriptionTier.PRO
+    // Yatrain is free: no upgrade card. A subscriber from before still sees theirs (to manage / cancel).
+    if (!isPro) return
     val monthlyPrice by viewModel.monthlyPrice.collectAsStateWithLifecycle()
     val annualPrice  by viewModel.annualPrice.collectAsStateWithLifecycle()
 

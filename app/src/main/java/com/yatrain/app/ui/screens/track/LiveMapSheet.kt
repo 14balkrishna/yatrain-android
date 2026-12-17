@@ -499,10 +499,6 @@ fun LiveMapSheet(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(AppOrange)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)) {
-                        Text("PRO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
                     IconButton(
                         onClick = {
                             val text   = buildShareText(trainNumber, trainName, schedule, currentStopIndex, delayMin)

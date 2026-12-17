@@ -24,7 +24,11 @@ class SubscriptionViewModel(app: Application) : AndroidViewModel(app) {
     val tier: StateFlow<SubscriptionTier> = manager.tier
         .stateIn(viewModelScope, SharingStarted.Eagerly, SubscriptionTier.FREE)
 
-    val isPro: StateFlow<Boolean> = manager.tier
+    /** Yatrain is free: every feature is open to everyone, so every gate reads "unlocked". */
+    val isPro: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true)
+
+    /** An existing paid subscription (still running) — the only thing that hides ads now. */
+    val isSubscriber: StateFlow<Boolean> = manager.tier
         .map { it == SubscriptionTier.PRO }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 

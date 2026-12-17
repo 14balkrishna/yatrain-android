@@ -43,7 +43,11 @@ fun AdBannerCarousel(
     isPro: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (isPro) return
+    // Yatrain is free, so `isPro` is true for everyone; ads stay on unless the user still has a paid
+    // subscription from before (cached by SubscriptionManager).
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val subscriber = remember { ctx.getSharedPreferences("yatrain_sub", android.content.Context.MODE_PRIVATE).getBoolean("is_pro", false) }
+    if (subscriber) return
 
     val s = LocalStrings.current
     val totalPages = Int.MAX_VALUE

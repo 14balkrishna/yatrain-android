@@ -152,11 +152,16 @@ object TrainFavouritesStore {
     }
 
     // ── Occurrences ─────────────────────────────────────────────────────────────
+    /** "16:16", or a 12-hour "4:16P" / "4:16 PM" (older saves stored the card's 12-hour text). */
     fun minutes(hhmm: String): Int? {
-        val p = hhmm.split(":")
+        val t = hhmm.trim().uppercase()
+        val p = t.replace(".", ":").split(":")
         if (p.size < 2) return null
-        val h = p[0].trim().toIntOrNull() ?: return null
+        var h = p[0].trim().toIntOrNull() ?: return null
         val m = p[1].take(2).toIntOrNull() ?: return null
+        val suffix = p[1].drop(2).trim()
+        if (suffix.startsWith("P") && h % 12 != 0) h += 12
+        if (suffix.startsWith("A") && h == 12) h = 0
         return (h % 24) * 60 + m
     }
 

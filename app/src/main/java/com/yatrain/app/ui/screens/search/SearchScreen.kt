@@ -1,5 +1,8 @@
 package com.yatrain.app.ui.screens.search
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -356,8 +359,10 @@ fun SearchScreen(
     }
     val homeList = rememberLazyListState()
     // Local tab, search card scrolled off the top: pin From ⇄ To and offer ↑ (as iOS).
+    // Typing in the pinned bar: it stays pinned and shows its own suggestions (the list is not moved).
+    var pinnedEditing by remember { mutableStateOf(false) }
     val searchPinned by remember(homeTab) {
-        derivedStateOf { homeTab == HomeTab.MUMBAI_LOCAL && homeList.firstVisibleItemIndex >= 2 }
+        derivedStateOf { homeTab == HomeTab.MUMBAI_LOCAL && (homeList.firstVisibleItemIndex >= 2 || pinnedEditing) }
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -411,7 +416,7 @@ fun SearchScreen(
             }
 
             // MUMBAI LOCAL tab — ML station suggestions
-            if (homeTab == HomeTab.MUMBAI_LOCAL && mlFromSuggestions.isNotEmpty()) {
+            if (homeTab == HomeTab.MUMBAI_LOCAL && mlFromSuggestions.isNotEmpty() && !pinnedEditing) {
                 item {
                     MlStationSuggestionsCard(
                         suggestions = mlFromSuggestions,
@@ -423,7 +428,7 @@ fun SearchScreen(
                     )
                 }
             }
-            if (homeTab == HomeTab.MUMBAI_LOCAL && mlToSuggestions.isNotEmpty()) {
+            if (homeTab == HomeTab.MUMBAI_LOCAL && mlToSuggestions.isNotEmpty() && !pinnedEditing) {
                 item {
                     MlStationSuggestionsCard(
                         suggestions = mlToSuggestions,
@@ -722,11 +727,16 @@ fun SearchScreen(
             exit     = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
+            // Usable where it is: type in it, pick a station from its own list — the board stays put.
             PinnedLocalSearch(
                 from = mlFromQuery, to = mlToQuery, canSwap = mlToStation != null,
-                onSwap = { mlViewModel.swapStations() }, onUseLocation = mlUseLocation,
-                // The fields themselves live in the search card: back up to it to type.
-                onEdit = { scope.launch { homeList.animateScrollToItem(1) } })
+                onFromChange = { mlViewModel.onFromQueryChange(it) },
+                onToChange = { mlViewModel.onToQueryChange(it) },
+                fromSuggestions = mlFromSuggestions, toSuggestions = mlToSuggestions,
+                onPickFrom = { keyboardController?.hide(); focusManager.clearFocus(); mlViewModel.onFromStationSelected(it) },
+                onPickTo = { keyboardController?.hide(); focusManager.clearFocus(); mlViewModel.onToStationSelected(it) },
+                onEditing = { pinnedEditing = it },
+                onSwap = { mlViewModel.swapStations() }, onUseLocation = mlUseLocation)
         }
         // …and ↑ goes back to the top.
         androidx.compose.animation.AnimatedVisibility(
@@ -790,38 +800,47 @@ fun SearchScreen(
 private fun ghostLabel(label: String, lang: String): String =
     if (lang == "en") label.lowercase().replaceFirstChar { it.uppercase() } else label
 
-/** The compact From ⇄ To bar pinned at the top while the local board is scrolled (as iOS). */
+/** The compact From ⇄ To bar pinned at the top while the local board is scrolled (as iOS).
+ *  Its fields are real: typing shows suggestions under them, so the board never jumps back to the top. */
 @Composable
-private fun PinnedLocalSearch(from: String, to: String, canSwap: Boolean, onSwap: () -> Unit,
-                              onUseLocation: () -> Unit, onEdit: () -> Unit) {
+private fun PinnedLocalSearch(from: String, to: String, canSwap: Boolean,
+                              onFromChange: (String) -> Unit, onToChange: (String) -> Unit,
+                              fromSuggestions: List<MlStation>, toSuggestions: List<MlStation>,
+                              onPickFrom: (MlStation) -> Unit, onPickTo: (MlStation) -> Unit,
+                              onEditing: (Boolean) -> Unit,
+                              onSwap: () -> Unit, onUseLocation: () -> Unit) {
     val s = LocalStrings.current
+    var fromFocused by remember { mutableStateOf(false) }
+    var toFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(fromFocused, toFocused) { onEditing(fromFocused || toFocused) }
+    DisposableEffect(Unit) { onDispose { onEditing(false) } }
     Column(Modifier.fillMaxWidth().shadow(8.dp).background(Color.White)
         .windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            @Composable
-            fun field(label: String, value: String, m: Modifier) {
-                Row(m.clip(RoundedCornerShape(12.dp)).border(1.dp, if (value.isNotBlank()) AppNavy.copy(alpha = 0.5f) else Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
-                    .clickable(onClickLabel = label, onClick = onEdit).padding(horizontal = 10.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.LocationOn, null, tint = AppNavy, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(value.ifBlank { ghostLabel(label, s.langCode) }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = if (value.isBlank()) Color(0xFF9CA3AF) else Color(0xFF1F2937))
-                }
-            }
-            field(s.fromLabel, from, Modifier.weight(1f))
+            StationInputField(query = from, label = s.fromLabel, hint = ghostLabel(s.fromLabel, s.langCode),
+                onChange = onFromChange, ghost = true,
+                modifier = Modifier.weight(1f).onFocusChanged { fromFocused = it.hasFocus })
             Box(Modifier.size(34.dp).clip(CircleShape).background(if (canSwap) AppNavy else Color(0xFF9CA3AF))
                 .clickable(enabled = canSwap, onClick = onSwap), contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
-            field(s.toLabel, to, Modifier.weight(1f))
+            StationInputField(query = to, label = s.toLabel, hint = ghostLabel(s.toLabel, s.langCode),
+                onChange = onToChange, ghost = true,
+                modifier = Modifier.weight(1f).onFocusChanged { toFocused = it.hasFocus })
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.clip(RoundedCornerShape(50.dp)).background(Color(0xFFEEF2FF)).clickable(onClick = onUseLocation)
-            .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(Icons.Filled.LocationOn, null, tint = AppNavy, modifier = Modifier.size(14.dp))
-            Text(s.mlUseCurrentLocation, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
+        val list = when { fromFocused -> fromSuggestions; toFocused -> toSuggestions; else -> emptyList() }
+        if (list.isNotEmpty()) {
+            Box(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                MlStationSuggestionsCard(suggestions = list, onSelect = { if (fromFocused) onPickFrom(it) else onPickTo(it) })
+            }
+        } else if (!fromFocused && !toFocused) {
+            Row(Modifier.clip(RoundedCornerShape(50.dp)).background(Color(0xFFEEF2FF)).clickable(onClick = onUseLocation)
+                .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Filled.LocationOn, null, tint = AppNavy, modifier = Modifier.size(14.dp))
+                Text(s.mlUseCurrentLocation, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppNavy)
+            }
         }
     }
 }
@@ -1716,7 +1735,21 @@ private fun MumbaiLocalDepartureSection(
                 Spacer(Modifier.width(8.dp))
                 Text(trf("ml.day_note", dayTitle(vm.serviceDate(), s.langCode)), fontSize = 12.5.sp, color = Color(0xFF4B5563))
             }
-            if (toStation != null) {
+            if (mineSel) {
+                // My Trains: every saved train, from any station and on any line (not just this board's).
+                MyTrainsList(favs, onTrackLive = onTrackLive, onOpen = { row: LocalTrainRow, from: MlStation, to: MlStation ->
+                    val depMins = row.departure.replace(".", ":").split(":").let { p ->
+                        ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0) }
+                    val dur = row.durationMin ?: travelTimeBetween(from.code, to.code, from.line) ?: networkRideMins(from.code, to.code) ?: 0
+                    onSelectRoute(MlRouteOption(from = from, to = to,
+                        segments = listOf(MlRouteSegment.Train(MlRouteLeg(
+                            fromCode = from.code, fromName = from.name, toCode = to.code, toName = to.name, line = from.line,
+                            departureMins = depMins, arrivalMins = depMins + dur, platform = 0,
+                            isFast = when (row.speed) { BwSpeed.FAST -> true; BwSpeed.SLOW -> false; else -> null },
+                            trainNumber = row.number, delayMinutes = 0, terminus = row.terminus.takeIf { it.isNotBlank() }))),
+                        totalMins = dur, firstDepartureMins = depMins))
+                })
+            } else if (toStation != null) {
                 val rows by vm.betweenRows.collectAsState()
                 val bwLoading by vm.betweenLoading.collectAsState()
                 // Build the route option directly from the already-resolved fromStation/toStation so

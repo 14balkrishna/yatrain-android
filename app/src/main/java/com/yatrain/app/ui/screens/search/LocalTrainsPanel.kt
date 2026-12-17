@@ -11,6 +11,10 @@
 
 package com.yatrain.app.ui.screens.search
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.draw.rotate
+import com.yatrain.app.R
 import android.content.Context
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -286,7 +290,7 @@ fun LocalFilterRow(vm: MumbaiLocalViewModel, speedsPresent: Set<BwSpeed>, acPres
         if (acPresent || acOnly) Chip("AC", Color(0xFF2563EB), acOnly) { vm.setAcOnly(!acOnly) }
     }
         // My Trains — on the right, under the list/board switch (off with favourites for now).
-        if (com.yatrain.app.ui.screens.favourites.FavouritesFeature.enabled) {
+        if (com.yatrain.app.ui.screens.favourites.FavouritesFeature.onLocalCards) {
             Spacer(Modifier.width(8.dp))
             MyTrainsButton(mine) { vm.setMyTrainsOnly(!mine) }
         }
@@ -407,6 +411,37 @@ private fun Strip(label: String, color: Color, en: Boolean) {
     }
 }
 
+private val FavBlue = Color(0xFF1D5BD6)
+private val LiveGreen = Color(0xFF1E9E3E)
+
+/** A card action as a line icon: no box behind it, 24 dp tall in the row (the card keeps its height)
+ *  but tappable over 44 × 44 (the touch area reaches past the drawn bounds). */
+@Composable
+private fun CardIcon(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Box(Modifier.cardTouchArea()
+            .clickable(onClickLabel = label, onClick = onClick, indication = null,
+                interactionSource = remember { MutableInteractionSource() })
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center) { icon() }
+}
+
+/** 34 × 24 dp in the row, but measured 44 × 44 so the tap area reaches past the drawn bounds. */
+internal fun Modifier.cardTouchArea(): Modifier = this.layout { m, _ ->
+    val touch = 44.dp.roundToPx(); val w = 34.dp.roundToPx(); val h = 24.dp.roundToPx()
+    val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(touch, touch))
+    layout(w, h) { p.place((w - touch) / 2, (h - touch) / 2) }
+}
+
+/** Live: a train with signal waves rising from its top-right corner. */
+@Composable
+private fun LiveGlyph() {
+    Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+        Icon(Icons.Outlined.Tram, null, tint = LiveGreen, modifier = Modifier.size(22.dp))
+        Icon(Icons.Filled.Wifi, null, tint = LiveGreen,
+            modifier = Modifier.size(10.dp).align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).rotate(45f))
+    }
+}
+
 @Composable
 private fun CompactTrainCard(
     strip: Pair<String, Color>,
@@ -493,9 +528,29 @@ private fun CompactTrainCard(
                         }, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                         color = if (platform.isNullOrBlank()) Zinc400 else Color(0xFF111827), maxLines = 1, softWrap = false,
                         modifier = Modifier.weight(1f).clearAndSetSemantics { contentDescription = pfA11y })
-                    val stopsLabel = tr(if (expanded) "bw.hide_btn" else "bw.stops_btn")
-                    CardPill(stopsLabel, StopsRed) { expanded = !expanded }
-                    if (onTrackLive != null) CardPill(tr("ml.track_short"), CardGreen, onTrackLive)
+                    // Fav | Stops | Live — line icons, no box; the card keeps its height.
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (number != null && favourite != null) {
+                            com.yatrain.app.ui.screens.favourites.FavouriteCardIcon(number, favourite, Modifier.cardTouchArea()) { fav ->
+                                // Saved: the heart fills in. (FavouriteCardIcon handles the tap, so this is drawing only.)
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null,
+                                        tint = FavBlue, modifier = Modifier.size(23.dp))
+                                }
+                            }
+                        }
+                        val stopsLabel = tr(if (expanded) "bw.hide_btn" else "bw.stops_btn")
+                        // Stop hand with an arrow over its palm: ↓ shows the stops, ↑ hides them.
+                        CardIcon(stopsLabel, { expanded = !expanded }) {
+                            Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.PanTool, null, tint = StopsRed, modifier = Modifier.size(21.dp))
+                                Icon(if (expanded) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward, null, tint = Color.Black,
+                                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = 4.dp).size(14.dp)
+                                        .clip(CircleShape).background(Color.White).padding(1.dp))
+                            }
+                        }
+                        if (onTrackLive != null) CardIcon(tr("ml.track_live"), onTrackLive) { LiveGlyph() }
+                    }
                 }
             }
         }
@@ -649,6 +704,50 @@ private fun PositionLine(number: String?, fallbackName: String, minsAway: Int?, 
 }
 
 // ── Route mode: trains between FROM and TO ─────────────────────────────────────
+
+/**
+ * My Trains: every saved train, wherever it boards and on whichever line (not only the ones passing the
+ * station on screen), under its trip "Dadar → Thane", at its saved times today.
+ */
+@Composable
+fun MyTrainsList(favs: List<FavouriteTrain>, onOpen: (LocalTrainRow, MlStation, MlStation) -> Unit,
+                 onTrackLive: ((LocalTrainRow) -> Unit)? = null) {
+    val lang = LocalStrings.current.langCode
+    val zone = java.time.ZoneId.of("Asia/Kolkata")
+    val midnight = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+    val now = System.currentTimeMillis()
+    fun mins(hhmm: String) = com.yatrain.app.services.favourites.TrainFavouritesStore.minutes(hhmm)
+    data class Trip(val from: MlStation, val to: MlStation, val rows: List<LocalTrainRow>)
+    val trips = favs.mapNotNull { f ->
+        val from = networkStationFor(f.fromCode, f.fromName) ?: return@mapNotNull null
+        val to = networkStationFor(f.toCode, f.toName) ?: from
+        val dep = mins(f.departure) ?: return@mapNotNull null
+        val at = midnight + dep * 60_000L
+        val left = Math.floorDiv(at - now, 60_000L).toInt()
+        val dur = mins(f.arrival)?.let { (it - dep + 1440) % 1440 }?.takeIf { it in 1..300 }
+        val fast = com.yatrain.app.services.local.MumbaiTimetable.isFast(f.number)
+        Triple(from, to, LocalTrainRow(f.number, f.name, f.departure, f.arrival, left, false, dur, "", 0, false,
+            when (fast) { true -> BwSpeed.FAST; false -> BwSpeed.SLOW; else -> BwSpeed.ALL }, false, f.runningDays,
+            f.fromCode, f.toCode, f.toName, atMs = at, past = left < 0))
+    }.groupBy { it.first.code + ">" + it.second.code }
+        .map { (_, v) -> Trip(v.first().first, v.first().second, v.map { it.third }.sortedBy { it.atMs }) }
+        .sortedBy { it.rows.first().atMs }
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (trips.isEmpty()) Text(tr("bw.my_trains_empty"), fontSize = 13.sp, color = Zinc500,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+        trips.forEach { t ->
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Favorite, null, tint = FavBlue, modifier = Modifier.size(13.dp))
+                Text(StationNameL10n.name(t.from.name, lang) +
+                        (if (t.to.code != t.from.code) " → " + StationNameL10n.name(t.to.name, lang) else ""),
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CardNavy, maxLines = 1)
+            }
+            t.rows.forEach { r -> key(r.number) {
+                RouteCard(r, true, t.from, t.to, lang, true, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r, t.from, t.to) }
+            } }
+        }
+    }
+}
 
 @Composable
 fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null, emptyText: String? = null,
@@ -919,7 +1018,9 @@ private fun StationDepartureCard(
                              ?: MumbaiLocalNetwork.find(d.destinationCode))
         },
         onOpen = { onTap(d) }, onTrackLive = onTrackLive?.let { cb -> { cb(d) } },
-        favourite = d.trainNumber?.let { no -> { FavouriteTrain(no, d.trainName ?: "Local $no", fromCode, fromName, d.destinationCode, d.destination, d.departureStr, "") } })
+        favourite = d.trainNumber?.let { no -> { FavouriteTrain(no, d.trainName ?: "Local $no", fromCode, fromName, d.destinationCode, d.destination,
+            // Saved as 24-hour "HH:mm" (the card shows 12-hour "4:16P", which read back as 4:16 AM).
+            "%02d:%02d".format((d.departureMins / 60) % 24, d.departureMins % 60), "") } })
 }
 
 

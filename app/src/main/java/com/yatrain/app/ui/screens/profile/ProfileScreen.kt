@@ -84,12 +84,15 @@ fun ProfileScreen(
                     .padding(horizontal = 20.dp)
             ) {
                 Spacer(Modifier.height(8.dp))
-                Text(s.yatrainPro, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp, color = AppNavy)
-                Spacer(Modifier.height(12.dp))
-                ProBannerCard(viewModel = subViewModel, isSignedIn = true, onTap = { showPaywall = true })
-
-                Spacer(Modifier.height(24.dp))
+                // Yatrain is free: the Pro section only stays for a subscriber from before (to manage / cancel).
+                val subscriber by subViewModel.isSubscriber.collectAsStateWithLifecycle()
+                if (subscriber) {
+                    Text(s.yatrainPro, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.8.sp, color = AppNavy)
+                    Spacer(Modifier.height(12.dp))
+                    ProBannerCard(viewModel = subViewModel, isSignedIn = true, onTap = { showPaywall = true })
+                    Spacer(Modifier.height(24.dp))
+                }
                 Text(s.travel, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     letterSpacing = 1.8.sp, color = AppNavy)
                 Spacer(Modifier.height(12.dp))
@@ -188,8 +191,7 @@ private fun IdentityCard(
             ) {
                 Text(s.yatrainMember, fontSize = 9.sp, fontWeight = FontWeight.Black,
                     letterSpacing = 2.5.sp, color = AppNavy.copy(alpha = 0.5f))
-                Text(s.pro, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp, color = AppOrange)
+                // Yatrain is free: no "PRO" tag on the member card.
             }
 
             Row(
