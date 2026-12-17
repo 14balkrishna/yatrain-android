@@ -150,6 +150,37 @@ object MumbaiTimetable {
         return t.stops.subList(i, j + 1).map { b.names[it.code] ?: it.code }
     }
 
+    /** The bundled train by number (its every halt, origin to terminus), if the book has been read. */
+    fun train(number: String): Train? = bookNow()?.byNumber?.get(number)
+
+    fun name(code: String): String = bookNow()?.names?.get(code) ?: code
+
+    /** Timetable minutes (after the start day's midnight) the train leaves [from] and reaches [to]. */
+    fun times(number: String, from: String, to: String): Pair<Int, Int>? {
+        val t = train(number) ?: return null
+        val i = t.stops.indexOfFirst { it.code.equals(from, true) }.takeIf { it >= 0 } ?: return null
+        val j = t.stops.indices.firstOrNull { it > i && t.stops[it].code.equals(to, true) } ?: return null
+        val a = t.stops[i]; val b = t.stops[j]
+        return (if (a.dep >= 0) a.dep else a.arr) to (if (b.arr >= 0) b.arr else b.dep)
+    }
+
+    /** Halts the train makes after [from] up to and including [to]. */
+    fun hops(number: String, from: String, to: String): Int? {
+        val t = train(number) ?: return null
+        val i = t.stops.indexOfFirst { it.code.equals(from, true) }.takeIf { it >= 0 } ?: return null
+        val j = t.stops.indices.firstOrNull { it > i && t.stops[it].code.equals(to, true) } ?: return null
+        return j - i
+    }
+
+    /** Midnight (epoch ms, IST) of the day a run starts, from one departure: it leaves [code] at [atMs]. */
+    fun startMidnight(number: String, code: String, atMs: Long): Long {
+        val s = train(number)?.stops?.firstOrNull { it.code.equals(code, true) }
+        val m = s?.let { if (it.dep >= 0) it.dep else it.arr } ?: 0
+        // Snap to a midnight: [atMs] is only known to the minute.
+        return java.time.Instant.ofEpochMilli(atMs - m * 60_000L + 6 * 3_600_000L).atZone(IST)
+            .toLocalDate().atStartOfDay(IST).toInstant().toEpochMilli()
+    }
+
     // ── Fast / slow, from the stops themselves ──────────────────────────────
 
     private val routeCodes: List<List<String>> by lazy {

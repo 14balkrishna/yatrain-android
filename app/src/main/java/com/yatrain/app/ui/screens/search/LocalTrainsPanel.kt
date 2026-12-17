@@ -429,6 +429,8 @@ private fun CompactTrainCard(
     favourite: (() -> FavouriteTrain)?,
     /** In place of the live position: "Already left" or "Scheduled" (another day). */
     status: String? = null,
+    /** The train's every halt with the moving train, in place of the plain stop list. */
+    timeline: TimelineSpec? = null,
 ) {
     val lang = LocalStrings.current.langCode
     var expanded by remember { mutableStateOf(false) }
@@ -499,7 +501,8 @@ private fun CompactTrainCard(
         }
         if (expanded) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(if (ladies) CardPink.copy(alpha = 0.25f) else Color(0xFFEEF1F6)))
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (timeline != null && hasTimeline(timeline.number)) Box(Modifier.padding(12.dp)) { TrainTimeline(timeline) }
+            else Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val st = stops
                 val positions by TrainPositions.positions.collectAsState()
                 val p = number?.let { positions[it] }
@@ -679,6 +682,11 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
         atMs = if (r.atMs > 0) r.atMs else nextAtMs(r.departure, r.tomorrow),
         timetableNear = null, platform = r.platform, delay = r.delay,
         status = when { !liveDay -> tr("ml.pos.scheduled"); fromNow < -120 -> tr("ml.pos.left"); else -> null },
+        timeline = run {
+            val at = if (r.atMs > 0) r.atMs else nextAtMs(r.departure, r.tomorrow) ?: return@run null
+            TimelineSpec(r.number, MumbaiTimetable.startMidnight(r.number, r.fromCode, at), board = r.fromCode,
+                alight = r.toCode, live = liveDay, knownDelay = r.delay)
+        },
         loadStops = {
             MumbaiTimetable.stopNames(r.number, listOf(r.fromCode), r.toCode)?.let { return@CompactTrainCard it }
             val live = RailRadarLive.fetch(r.number)
@@ -894,6 +902,14 @@ private fun StationDepartureCard(
         minsAway = if (liveDay) ahead else Int.MAX_VALUE, atCodes = railCodes(fromCode), atMs = d.expectedAtMs, timetableNear = near,
         platform = d.platformText ?: d.platform.takeIf { it > 0 }?.toString(), delay = d.delayMinutes ?: 0,
         status = when { !liveDay -> tr("ml.pos.scheduled"); ahead < -120 -> tr("ml.pos.left"); else -> null },
+        timeline = d.trainNumber?.let { no ->
+            // This station's code on the train's own list (a station can have a code per line).
+            val codes = railCodes(fromCode).map { it.uppercase() }
+            val board = MumbaiTimetable.train(no)?.stops?.firstOrNull { it.code.uppercase() in codes }?.code ?: fromCode
+            val at = d.scheduledAtMs ?: d.expectedAtMs ?: return@let null
+            TimelineSpec(no, MumbaiTimetable.startMidnight(no, board, at), board = board, live = liveDay,
+                knownDelay = d.delayMinutes ?: 0)
+        },
         loadStops = {
             // The train's own stops from the bundled timetable, else the line's.
             d.trainNumber?.let { MumbaiTimetable.stopNames(it, railCodes(fromCode)) }?.let { return@CompactTrainCard it }

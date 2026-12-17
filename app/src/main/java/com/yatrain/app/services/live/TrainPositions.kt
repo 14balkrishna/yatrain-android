@@ -39,6 +39,18 @@ object TrainPositions {
     private val _positions = MutableStateFlow<Map<String, Position>>(emptyMap())
     val positions: StateFlow<Map<String, Position>> = _positions
 
+    /** One halt of a live run: due and expected (actual or predicted) times, epoch ms, and platform. */
+    data class LiveHalt(
+        val code: String, val name: String,
+        val schedArr: Long?, val schedDep: Long?, val expArr: Long?, val expDep: Long?,
+        val platform: String,
+    )
+    /** A train's live run, halts only — from the same /live call as the position (no extra request). */
+    data class LiveRun(val halts: List<LiveHalt>, val delay: Int, val fetchedAt: Long)
+
+    private val _runs = MutableStateFlow<Map<String, LiveRun>>(emptyMap())
+    val runs: StateFlow<Map<String, LiveRun>> = _runs
+
     private val gate = Semaphore(PARALLEL)
     private val inFlight = mutableSetOf<String>()
 
@@ -126,6 +138,7 @@ object TrainPositions {
                 if (r.status !in 200..299) return@runCatching null
                 val root = JsonParser.parseString(r.body).asJsonObject
                 val d = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: root
+                parseRun(d)?.let { _runs.value = _runs.value + (no to it) }
                 val loc = d.get("currentLocation")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching null
                 val name = loc.s("stationName")
                 if (name.isBlank()) return@runCatching null
@@ -148,6 +161,23 @@ object TrainPositions {
             }
         }.getOrNull()
     }
+
+    /** The halts of data.route with their scheduled and actual/predicted times and platforms. */
+    private fun parseRun(d: JsonObject): LiveRun? = runCatching {
+        val route = d.get("route")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+        fun JsonObject.t(k: String): Long? = s(k).takeIf { it.isNotBlank() }?.let {
+            runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
+        }
+        val halts = route.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }
+            .filter { r -> r.get("isHalt")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true }
+            .map { r ->
+                LiveHalt(r.s("stationCode").uppercase(), r.s("stationName"),
+                    r.t("scheduledArrival"), r.t("scheduledDeparture"), r.t("actualArrival"), r.t("actualDeparture"),
+                    r.s("platform"))
+            }
+        if (halts.size < 2) return null
+        LiveRun(halts, d.get("delayMinutes")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0, System.currentTimeMillis())
+    }.onFailure { if (BuildConfig.DEBUG) android.util.Log.d("TrainPositions", "run: $it") }.getOrNull()
 
     private fun JsonObject.s(k: String): String =
         get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()

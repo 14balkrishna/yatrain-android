@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Tram
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
 import com.yatrain.app.i18n.StationNameL10n
+import com.yatrain.app.services.local.MumbaiTimetable
 import com.yatrain.app.i18n.tr
 import com.yatrain.app.i18n.trf
 import androidx.compose.ui.Alignment
@@ -198,9 +199,14 @@ private fun JourneySummaryCard(route: MlRouteOption, distKm: Double, lang: Strin
     val legs      = route.legs
     val estimated = legs.any { it.trainNumber == null }
     val lastLeg   = legs.lastOrNull()
-    val arrival   = lastLeg?.let { (if (estimated) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(it.arrivalMins + (it.delayMinutes ?: 0), lang) } ?: "--"
-    val duration  = route.totalMins                      // a running delay shifts departure and arrival alike
-    val hops      = legs.sumOf { legStations(it).size - 1 }
+    val lastLt    = lastLeg?.let { remember(it) { legTrain(it.trainNumber, it.fromCode, it.toCode) } }
+    val lastArr   = lastLeg?.let { legArrivalMins(lastLt, lastLt?.arr?.rem(1440) ?: it.arrivalMins, it.delayMinutes ?: 0) }
+    val arrival   = lastArr?.let { (if (estimated) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(it, lang) } ?: "--"
+    // A running delay shifts departure and arrival alike. The timetable's own times when it has the trains.
+    val firstLt   = legs.firstOrNull()?.let { remember(it) { legTrain(it.trainNumber, it.fromCode, it.toCode) } }
+    val duration  = if (firstLt != null && lastLt != null) ((lastLt.arr - firstLt.dep) % 1440 + 1440) % 1440 else route.totalMins
+    // A fast train's halts, not every station it runs past.
+    val hops      = legs.sumOf { legTrain(it.trainNumber, it.fromCode, it.toCode)?.hops ?: (legStations(it).size - 1) }
     val via       = route.interchanges().joinToString(", ") { StationNameL10n.name(it, lang) }
     val changes   = when (route.interchangeCount) {
         0    -> tr("ml.r.direct")
@@ -345,12 +351,17 @@ private fun LegView(
     val mid      = stations.drop(1).dropLast(1)
     var open     by remember(leg) { mutableStateOf(true) }
     val sn: (String) -> String = { StationNameL10n.name(it, lang) }
-    val arrMins  = (leg.arrivalMins + delay) % 1440
+    // The train on the bundled timetable: exact times, its halts only, and the moving-train timeline.
+    val lt       = remember(leg) { legTrain(leg.trainNumber, leg.fromCode, leg.toCode) }
+    val depMins  = lt?.dep?.rem(1440) ?: leg.departureMins
+    val arrMins  = legArrivalMins(lt, lt?.arr?.rem(1440) ?: leg.arrivalMins, delay)
 
-    // Board
-    StationNode(
+    val runs by com.yatrain.app.services.live.TrainPositions.runs.collectAsState()
+    val timelineOpen = open && lt != null
+    // Board — when the timeline is open its stations (board to get-off) sit on the leg's rail instead.
+    if (!timelineOpen) StationNode(
         name = StationNameL10n.name(leg.fromName, lang, leg.fromCode),
-        time = (if (est) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(leg.departureMins, lang),
+        time = (if (est) "~" else "") + com.yatrain.app.i18n.AndroidExtraStrings.clock(depMins, lang),
         detail = tr("ml.r.board") + (if (leg.platform > 0) " · " + trf("ml.r.platform", leg.platform.toString()) else ""),
         color = color, big = isFirst, bellSet = false, onBell = null
     )
@@ -379,22 +390,24 @@ private fun LegView(
                     Icon(Icons.Filled.Tram, null, tint = RdBlue, modifier = Modifier.size(14.dp))
                     Text(leg.terminus?.let { trf("ml.r.train_to", no, sn(it)) } ?: trf("ml.r.train", no),
                         fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RdBlue)
-                    if (delay > 0) Text("+" + trf("ml.r.min", delay), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                    // With the live timeline open, its own delay is the one shown (no second, older figure).
+                    if (delay > 0 && !(open && lt != null && runs[lt.no] != null)) Text("+" + trf("ml.r.min", delay), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = RdBlue, modifier = Modifier.size(14.dp))
                 }
             } else {
                 Text(tr("ml.r.no_listing"), fontSize = 11.sp, color = RdZinc500)
             }
+            val canOpen = mid.isNotEmpty() || lt != null
             Row(
-                Modifier.then(if (mid.isNotEmpty()) Modifier.clickable { open = !open } else Modifier),
+                Modifier.then(if (canOpen) Modifier.clickable { open = !open } else Modifier),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("${stopsText(stations.size - 1)} · ${trf("ml.r.min", leg.travelMins)} · ${"%.1f".format(legDistanceKm(leg.fromCode, leg.toCode, leg.line))} ${com.yatrain.app.i18n.AndroidExtraStrings.t("km", lang)}",
+                Text("${stopsText(lt?.hops ?: (stations.size - 1))} · ${trf("ml.r.min", lt?.let { it.arr - it.dep } ?: leg.travelMins)} · ${"%.1f".format(legDistanceKm(leg.fromCode, leg.toCode, leg.line))} ${com.yatrain.app.i18n.AndroidExtraStrings.t("km", lang)}",
                     fontSize = 12.sp, color = RdZinc500)
-                if (mid.isNotEmpty()) Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
+                if (canOpen) Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
                     tint = RdZinc400, modifier = Modifier.size(16.dp))
             }
-            if (open) {
+            if (open && lt == null) {
                 Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     mid.forEachIndexed { k, st ->
                         val eta = leg.departureMins + ((leg.arrivalMins - leg.departureMins) * (k + 1f) / (mid.size + 1f)).toInt() + delay
@@ -408,6 +421,16 @@ private fun LegView(
                 }
             }
         }
+    }
+    if (timelineOpen && lt != null) {
+        // The same timeline as the train card, on the leg's own rail: every halt from board to get-off,
+        // platforms, live times and the moving train.
+        TrainTimeline(
+            TimelineSpec(lt.no, MumbaiTimetable.startMidnight(lt.no, lt.board, legBoardMs(depMins)),
+                board = lt.board, alight = lt.alight, segment = true, knownDelay = delay, rail = color),
+            onAlert = { name, due -> onBellTap(name, istMinuteOfDay(due)) },
+            hasAlert = { bellAlerts.containsKey(it) })
+        return
     }
     // Alight
     StationNode(
