@@ -61,7 +61,11 @@ object MumbaiTimetable {
             val o = el.asJsonObject
             Train(o["n"].asString, o["name"]?.asString.orEmpty(), o["type"]?.asString.orEmpty(), o["days"]?.asInt ?: 127,
                 o["src"]?.asString.orEmpty(), o["dst"]?.asString.orEmpty(),
-                o.getAsJsonArray("stops").map { s -> val a = s.asJsonArray; Stop(a[0].asString, a[1].asInt, a[2].asInt) })
+                o.getAsJsonArray("stops").map { s -> val a = s.asJsonArray; 
+                    // The source pads every halt to "arrive 22:30, leave 22:31". The railway's timetable
+                    // (and m-Indicator) has one time per halt, the arrival: use it for both.
+                    val arr = a[1].asInt; val dep = a[2].asInt
+                    Stop(a[0].asString, arr, if (arr >= 0 && dep >= 0) arr else dep) })
         }
         val at = HashMap<String, MutableList<Pair<Train, Stop>>>()
         for (t in trains) for (s in t.stops) at.getOrPut(s.code) { mutableListOf() }.add(t to s)

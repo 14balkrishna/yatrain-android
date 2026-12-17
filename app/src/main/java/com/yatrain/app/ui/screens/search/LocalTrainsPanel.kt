@@ -473,18 +473,20 @@ private fun CompactTrainCard(
     LaunchedEffect(expanded) { if (expanded && stops == null) stops = loadStops() }
     // Ladies specials: the whole card is pink.
     val ladies = strip.second == CardPink
+    val nowTrain = LocalNowTrain.current
     val shape = RoundedCornerShape(10.dp)
     Column(Modifier.fillMaxWidth().shadow(3.dp, shape, ambientColor = Color(0x22000000), spotColor = Color(0x22000000))
-        .clip(shape).background(if (ladies) CardPinkBg else Color.White)
-        .border(1.dp, if (ladies) CardPink.copy(alpha = 0.5f) else Color.Transparent, shape)
+        .clip(shape).background(if (ladies) CardPinkBg else if (nowTrain) NowTrainBg else Color.White)
+        .border(if (nowTrain) 1.5.dp else 1.dp, if (ladies) CardPink.copy(alpha = 0.5f) else if (nowTrain) NowTrainBorder else Color.Transparent, shape)
         .animateContentSize()) {
         // ▌S▐ 4:32 PM  CSMT        │ ⌖ At Charni Road   ● Running now
         // ▌L▐ 98550 : VASHI - CSMT
         // ▌W▐ PF: 1                          [ Stops ] [ Track live ]
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Strip(strip.first, strip.second, lang == "en")
-            Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Compact: 6 dp padding and 2 dp between the three lines (the text sizes are unchanged).
+            Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Time and destination (opens the journey)
                     Row(Modifier.weight(1f).clickable(onClick = onOpen).semantics(mergeDescendants = true) { contentDescription = a11y },
@@ -524,8 +526,8 @@ private fun CompactTrainCard(
                     val pfA11y = trf("bw.pf", platform?.takeIf { it.isNotBlank() } ?: "–")
                     Text(androidx.compose.ui.text.buildAnnotatedString {
                             append(tr("bw.pf_label") + " ")
-                            withStyle(androidx.compose.ui.text.SpanStyle(fontSize = 20.sp)) { append(platform?.takeIf { it.isNotBlank() } ?: "–") }
-                        }, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
+                            withStyle(androidx.compose.ui.text.SpanStyle(fontSize = 18.sp)) { append(platform?.takeIf { it.isNotBlank() } ?: "–") }
+                        }, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp,
                         color = if (platform.isNullOrBlank()) Zinc400 else Color(0xFF111827), maxLines = 1, softWrap = false,
                         modifier = Modifier.weight(1f).clearAndSetSemantics { contentDescription = pfA11y })
                     // Fav | Stops | Live — line icons, no box; the card keeps its height.
@@ -889,6 +891,11 @@ data class DayView(
 
 private const val DayPage = 40
 
+/** The current train (the next to leave): its card is drawn in pastel. */
+internal val LocalNowTrain = androidx.compose.runtime.compositionLocalOf { false }
+internal val NowTrainBg = Color(0xFFFEFAE7)
+internal val NowTrainBorder = Color(0xFFF2C14E)
+
 /**
  * A whole day's trains, as iOS: the list opens at [DayView.anchorMs] with the earlier ones folded away
  * ("Show N earlier trains"), an hour heading when the hour changes, a red "Now" line between gone and
@@ -903,6 +910,7 @@ private fun <T> DayList(items: List<T>, atMs: (T) -> Long, keyOf: (T) -> Any, da
     val cut = day.anchorMs - 60_000
     val earlier = remember(items, cut) { items.filter { leavesMs(it) < cut } }
     val later = remember(items, cut) { items.filter { leavesMs(it) >= cut } }
+    // Every train that has left waits in the "earlier trains" accordion: the current train is the first card.
     var revealed by remember(day.resetKey) { mutableIntStateOf(0) }
     var limit by remember(day.resetKey) { mutableIntStateOf(DayPage) }
     val shownEarlier = earlier.takeLast(revealed.coerceAtMost(earlier.size))
@@ -911,7 +919,7 @@ private fun <T> DayList(items: List<T>, atMs: (T) -> Long, keyOf: (T) -> Any, da
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (more > 0) DayCapsule(trf("ml.earlier", more), Icons.Filled.KeyboardArrowUp, Modifier.weight(1f)) {
                 revealed = (shownEarlier.size + 50).coerceAtMost(earlier.size) }
-            if (shownEarlier.isNotEmpty()) DayCapsule(tr("ml.hide_earlier"), Icons.Filled.KeyboardArrowDown,
+            if (revealed > 0) DayCapsule(tr("ml.hide_earlier"), Icons.Filled.KeyboardArrowDown,
                 if (more > 0) Modifier else Modifier.weight(1f)) { revealed = 0 }
         }
     }
@@ -925,7 +933,11 @@ private fun <T> DayList(items: List<T>, atMs: (T) -> Long, keyOf: (T) -> Any, da
         }
         key(keyOf(it)) {
             val past = day.liveDay && leavesMs(it) < System.currentTimeMillis() - 60_000
-            Box(Modifier.alpha(if (past) 0.55f else 1f)) { card(it) }
+            // The current train: the first still to leave, today at the current time.
+            val isNow = day.nowLine && i == shownEarlier.size
+            androidx.compose.runtime.CompositionLocalProvider(LocalNowTrain provides isNow) {
+                Box(Modifier.alpha(if (past) 0.55f else 1f)) { card(it) }
+            }
         }
     }
     if (later.size > limit) {

@@ -108,12 +108,7 @@ class LocalMapBridge(private val app: Context, private val scope: CoroutineScope
 
     // ── tickets: hand-off to RailOne (replaced legacy UTS; no public booking API exists) ──
     @JavascriptInterface fun openUts(): Boolean {
-        main.post {
-            val launch = app.packageManager.getLaunchIntentForPackage(UTS_PACKAGE)
-            val intents = listOfNotNull(launch, Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$UTS_PACKAGE")),
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$UTS_PACKAGE")))
-            for (i in intents) { try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); break } catch (_: ActivityNotFoundException) {} }
-        }
+        main.post { com.yatrain.app.services.RailOne.open(app) }
         return true
     }
 

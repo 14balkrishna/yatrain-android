@@ -41,6 +41,7 @@ button,input{font:inherit;color:inherit}
 .chip,.btn{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 .btn{padding:8px 12px;cursor:pointer;font-weight:600;min-height:38px}
 .btn:hover{background:var(--panel2)}
+.btn.buy{background:#FFEDD5;color:#9A3412;border-color:#FDBA74}
 .btn[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:-2px}
 #topbar{position:absolute;top:12px;left:12px;right:12px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none;z-index:5}
 #topbar>*{pointer-events:auto}
@@ -83,7 +84,7 @@ button,input{font:inherit;color:inherit}
   #zoombar{grid-template-columns:1fr}#zoomLabel{min-width:0}.ticks{grid-column:1}
   #trainPanel{bottom:124px}
 }
-.opt-fare{display:flex;align-items:center;gap:10px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line,#ddd)}.opt-fare .fare{font-size:14px}.opt-fare .fare.muted{color:var(--muted)}.opt-fare small{color:var(--muted)}.opt-fare .btn{margin-left:auto;padding:6px 12px}
+.opt-fare{display:flex;align-items:center;gap:10px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line,#ddd)}.opt-fare .fare{font-size:14px}.opt-fare .fare.muted{color:var(--muted)}.opt-fare small{color:var(--muted)}.opt-fare .btn{margin-left:auto;padding:6px 12px}.opt-fare .btn.buy{margin-left:0}
 </style>
 <script>
 /* Android WebView (Compose AndroidView) can leave the page's root box at 0 px tall even though
@@ -1955,7 +1956,7 @@ const Views = {
       html += Journey.opts.map((x,i) => `<div class="opt${i===Journey.sel?' sel':''}" data-act="opt" data-i="${i}" role="button" tabindex="0" aria-pressed="${i===Journey.sel}">
         <div class="opt-top"><span class="opt-kind">${esc(x.kind)}</span><span class="opt-time">${x.tt ? fmtMin(x.tt.total) : '~' + fmtMin(x.total)}</span>${x.tt ? `<span class="opt-sub">${fmtHM(x.tt.depart)} → ${fmtHM(x.tt.arrive)}</span>` : ''}<span class="opt-sub">${x.changes===0?'Direct':x.changes+' change'+(x.changes>1?'s':'')}${x.interchanges.length?' at '+x.interchanges.map(id=>esc(ST[id].name)).join(', '):''}</span></div>
         <div>${x.legs.map(l=>`<span class="pill" style="background:${SVC[l.svc].color};color:#fff">${SVC[l.svc].name}</span>`).join('')}${x.reasons.map(r=>`<span class="pill">${esc(r)}</span>`).join('')}</div>
-        <div class="opt-fare">${fareLine(x)}<button class="btn primary" data-act="opt-buy" data-i="${i}">Check Fares</button></div></div>`).join('');
+        <div class="opt-fare">${fareLine(x)}<button class="btn primary" data-act="opt-buy" data-i="${i}">Check Fares</button><button class="btn buy" data-act="open-uts">Buy Ticket</button></div></div>`).join('');
       if (o){
         if (o.tt){
           html += `<div class="legs">${o.legs.map((L,i) => { const g = o.tt.legs[i], p = g.pick;
@@ -1992,7 +1993,7 @@ const Views = {
       <dt>Tracking</dt><dd>${esc(s.mode)}${t.state==='stale'?' · <span class="err">stale, position not updating</span>':''}${t.ambiguous?' · line ambiguous':''}</dd>
       <dt>Track</dt><dd>${esc(t.trackName || '—')}</dd></dl>
       ${s.nextEta && s.nextEta.basis ? `<p class="note">ETAs are estimates from ${esc(s.nextEta.basis)}.</p>` : ''}
-      <div class="ctas"><button class="btn primary big" data-act="track" data-num="${esc(num)}">TRACK</button><button class="btn big" data-act="alert-train" data-num="${esc(num)}">🔔 ALERT</button><button class="btn big" data-act="buy-from-train" data-num="${esc(num)}">CHECK FARES</button><button class="btn big" data-act="plan-from-train" data-num="${esc(num)}">PLAN JOURNEY</button></div>`;
+      <div class="ctas"><button class="btn primary big" data-act="track" data-num="${esc(num)}">TRACK</button><button class="btn big" data-act="alert-train" data-num="${esc(num)}">🔔 ALERT</button><button class="btn big" data-act="buy-from-train" data-num="${esc(num)}">CHECK FARES</button><button class="btn big buy" data-act="open-uts">BUY TICKET</button><button class="btn big" data-act="plan-from-train" data-num="${esc(num)}">PLAN JOURNEY</button></div>`;
     Sheet.open('train', `Train ${esc(num)} ${stateTag(t)}`, html, num, keep ? null : false);
   },
   track(num, keep){
@@ -2008,7 +2009,7 @@ const Views = {
       ${t.state==='stale' ? '<p class="err">Tracking is stale. The train is held at its last known position, and the ETAs are not updating.</p>' : ''}
       <p class="note">ETAs are estimates from ${esc((eTo||eFrom||s.nextEta||{}).basis || 'observed movement')}.</p>
       <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" data-act="onboard" data-num="${esc(num)}" ${onboard?'checked':''}> I’m on this train (journey mode)</label>
-      <div class="ctas"><button class="btn primary" data-act="alert-train" data-num="${esc(num)}">🔔 Alert</button><button class="btn" data-act="buy-from-train" data-num="${esc(num)}">Check Fares</button><button class="btn" data-act="plan-from-train" data-num="${esc(num)}">Plan journey</button></div>`;
+      <div class="ctas"><button class="btn primary" data-act="alert-train" data-num="${esc(num)}">🔔 Alert</button><button class="btn" data-act="buy-from-train" data-num="${esc(num)}">Check Fares</button><button class="btn buy" data-act="open-uts">Buy Ticket</button><button class="btn" data-act="plan-from-train" data-num="${esc(num)}">Plan journey</button></div>`;
     if (Sheet.mode === 'track' && Sheet.ctx === num && keep){ $('sheetBody').innerHTML = html; $('sheetTitle').innerHTML = `Tracking ${esc(num)} ${stateTag(t)}`; }
     else Sheet.open('track', `Tracking ${esc(num)} ${stateTag(t)}`, html, num, true);
   },
@@ -2028,7 +2029,7 @@ const Views = {
         TICKET_TYPES.map(tt => { const f = byType.get(tt.id) || byType.get(tt.name.toLowerCase());
           return `<div class="tix"><h4>${esc(tt.name)}</h4><dl class="kv"><dt>Fare</dt><dd>${f ? `${esc(f.currency||'₹')}${esc(f.fare)} × ${passengers.n} · <span class="tag live">VERIFIED</span> <small>${esc(f.source||'')}</small>` : 'Not available'}</dd>
           <dt>Validity</dt><dd>${f && f.validity ? esc(f.validity) : 'As per Indian Railways rules (shown at purchase)'}</dd><dt>Book via</dt><dd>${esc(BOOKING.uts.name)}</dd>${tt.note?`<dt>Note</dt><dd>${esc(tt.note)}</dd>`:''}</dl>
-          <button class="btn primary" data-act="buy" data-type="${tt.id}">Check Fares</button></div>`; }).join('');
+          <button class="btn primary" data-act="buy" data-type="${tt.id}">Check Fares</button><button class="btn buy" data-act="open-uts">Buy Ticket</button></div>`; }).join('');
     });
   },
   buy(type){
@@ -2076,13 +2077,13 @@ const Views = {
     const list = rows.map(r => `<li style="--c:${col}"><i></i><span><b>${esc(r.num)}</b> ${esc(r.name || '')}<br>
         <small>${r.dep != null ? `${fmtHM(r.dep)} ${esc(ST[L.from].name)} → ${fmtHM(r.arr)} ${esc(ST[L.to].name)}` : 'running now'}${r.kind ? ' · ' + r.kind : ''}${r.ac ? ' · AC' : ''}</small>
         ${liveTxt(r.num) ? `<br><small>${liveTxt(r.num)}</small>` : ''}
-        <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="leg-buy">Check Fares</button><button class="btn" data-act="leg-alert" data-num="${esc(r.num)}" data-from="${L.from}" data-dest="${L.to}" data-dep="${r.dep ?? ''}" data-arr="${r.arr ?? ''}" data-first="${i === 0 ? 1 : ''}">🔔 Set Alert</button></span>
+        <span class="rowctas"><button class="btn primary" data-act="leg-track" data-num="${esc(r.num)}">Track</button><button class="btn" data-act="leg-buy">Check Fares</button><button class="btn buy" data-act="open-uts">Buy Ticket</button><button class="btn" data-act="leg-alert" data-num="${esc(r.num)}" data-from="${L.from}" data-dest="${L.to}" data-dep="${r.dep ?? ''}" data-arr="${r.arr ?? ''}" data-first="${i === 0 ? 1 : ''}">🔔 Set Alert</button></span>
         <small class="rowmsg" data-msg="${esc(r.num)}"></small></span><span></span></li>`).join('');
     const html = `<p style="margin:2px 0 6px"><span class="pill" style="background:${col};color:#fff">${SVC[L.svc].name}</span> <b>${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}</b> · ${L.edges.length} stop${L.edges.length > 1 ? 's' : ''} · towards ${esc(L.towards)}</p>
       ${last ? '' : `<p class="note">Then change to the ${SVC[o.legs[i+1].svc].name} line at <b>${esc(ST[L.to].name)}</b>.</p>`}
       <ol class="stops">${list || `<li><span></span><span class="note">${Journey.ttState === 'loading' ? 'Loading the timetable…' : 'No trains listed for this stretch right now.'}</span><span></span></li>`}</ol>
       <p class="note">Times from the timetable; live status where the train is being tracked. One ticket covers your whole journey${o.legs.length > 1 ? ' including changes' : ''}.</p>
-      <div class="ctas"><button class="btn" data-act="leg-buy">Check Fares</button><button class="btn" data-act="leg-alert" data-dest="${L.to}" data-arr="${g ? g.pick.depAbs + g.dur : ''}">🔔 Alert before ${esc(ST[L.to].name)}</button><button class="btn" data-act="show-route">Complete Route</button><button class="btn" data-act="clear-route">Clear Route</button></div>`;
+      <div class="ctas"><button class="btn" data-act="leg-buy">Check Fares</button><button class="btn buy" data-act="open-uts">Buy Ticket</button><button class="btn" data-act="leg-alert" data-dest="${L.to}" data-arr="${g ? g.pick.depAbs + g.dur : ''}">🔔 Alert before ${esc(ST[L.to].name)}</button><button class="btn" data-act="show-route">Complete Route</button><button class="btn" data-act="clear-route">Clear Route</button></div>`;
     Sheet.open('leg', `Leg ${i+1} of ${o.legs.length} · ${esc(ST[L.from].name)} → ${esc(ST[L.to].name)}`, html, i, keep ? null : true);
   },
   mytime(_, keep){
@@ -2308,7 +2309,7 @@ $('sheetBody').addEventListener('click', async e => {
   }
   else if (act === 'qty+' || act === 'qty-'){ passengers.n = clamp(passengers.n + (act==='qty+'?1:-1), 1, 4); Views.tickets(null, true); }
   else if (act === 'buy') Views.buy(b.dataset.type);
-  else if (act === 'open-uts'){ NATIVE.openUts(); }
+  else if (act === 'open-uts'){ if (NATIVE && NATIVE.openUts) NATIVE.openUts(); else window.open('https://play.google.com/store/apps/details?id=org.cris.aikyam', '_blank'); }
   else if (act === 'tracknum-go'){ const v = ($('trackNoIn').value || '').trim(); if (!Live.track(v)) b.closest('.sheet-body').insertAdjacentHTML('afterbegin', '<p class="err">Enter a valid train number.</p>'); else { $('trackNoIn').value = ''; Views.tracknum(null, true); } }
   else if (act === 'tracknum-stop'){ Live.untrack(b.dataset.num); Views.tracknum(null, true); }
   else if (act === 'leg-buy') Views.tickets();

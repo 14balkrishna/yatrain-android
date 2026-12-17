@@ -24,6 +24,12 @@ object RailRadarBoard {
     class BoardException(message: String) : Exception(message)
 
     private const val BASE = "https://api.railradar.in"
+    /**
+     * The most delay believed for a train still to reach the station. Real ones run into the teens or twenties;
+     * a train RailRadar has lost stays "at" its first station while its delay keeps growing (80, 114 min…),
+     * which kept a 9:39 PM train "coming" at 10:30 PM. iOS: unseenDelayMax.
+     */
+    private const val UNSEEN_DELAY_MAX = 45
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val LOCAL_TYPE = Regex("EMU|SUBURBAN|LOCAL", RegexOption.IGNORE_CASE)
     private val FAST = Regex("\\bFAST\\b", RegexOption.IGNORE_CASE)
@@ -104,10 +110,17 @@ object RailRadarBoard {
             val type = train.str("type").orEmpty()
             if (!LOCAL_TYPE.containsMatchIn(type) && !LOCAL_TYPE.containsMatchIn(name)) continue      // locals only
             val liveType = live?.str("type")
-            val sched = stop?.str("departure") ?: stop?.str("arrival")                             // "HH:MM" (scheduled)
+            // "HH:MM" (scheduled): the arrival, as the timetable and m-Indicator (the source pads departures
+            // by a minute); the departure only where the train starts here.
+            val sched = stop?.str("arrival") ?: stop?.str("departure")
             val schedMins = sched?.let(::hhmmToMins) ?: continue                                       // origin/terminating rows without times are skipped
-            val delay = live?.int("delayMinutes")
-            val expectedMs = (live?.str("expectedDepartureTime") ?: live?.str("expectedArrivalTime"))
+            // A train still to come with a runaway delay is one RailRadar has lost (see UNSEEN_DELAY_MAX):
+            // the timetable time stands.
+            val unseen = liveType == "upcoming" || liveType == "scheduled"
+            val rawDelay = live?.int("delayMinutes")
+            val bogus = unseen && (rawDelay ?: 0) > UNSEEN_DELAY_MAX
+            val delay = if (bogus) null else rawDelay
+            val expectedMs = if (bogus) null else (live?.str("expectedDepartureTime") ?: live?.str("expectedArrivalTime"))
                 ?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
             // already gone: departed, or expected more than a minute ago
             if (liveType == "departed" || (expectedMs != null && expectedMs < nowMs - 60_000)) continue

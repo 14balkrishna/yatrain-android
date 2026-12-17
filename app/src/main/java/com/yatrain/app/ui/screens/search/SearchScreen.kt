@@ -199,13 +199,14 @@ fun SearchScreen(
             if (last != null) {
                 // Any cached fix → trains appear instantly, no spinner
                 mlViewModel.onLocationResult(last.latitude, last.longitude)
-                // If cache is older than 5 min, refresh silently in the background
-                if (System.currentTimeMillis() - last.time > 5 * 60_000L) {
+                // Then a fresh fix, silently: the cached one can be a station or more behind (on a train,
+                // a 3-minute-old fix is the last station), and the board should be where the user is now.
+                run {
                     val cts = CancellationTokenSource()
                     fusedClient.getCurrentLocation(
                         LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY, cts.token
                     ).addOnSuccessListener { fresh ->
-                        if (fresh != null) mlViewModel.onLocationResult(fresh.latitude, fresh.longitude)
+                        if (fresh != null) mlViewModel.onLocationResult(fresh.latitude, fresh.longitude, refined = true)
                     }
                 }
             } else {
@@ -260,8 +261,9 @@ fun SearchScreen(
                 context, Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
             when {
+                // From the user's location (not a station they picked): where are they now? (as iOS)
+                hasPerm && (mlViewModel.fromStation.value == null || mlViewModel.fromIsAuto) -> tryGetMlLocation()
                 mlViewModel.fromStation.value != null -> mlViewModel.refreshIfNeeded()
-                hasPerm -> tryGetMlLocation()  // manages spinner internally
                 else -> {
                     // Auto-request location permission so the board populates on first open
                     mlViewModel.startLiveTrains()
@@ -2191,6 +2193,24 @@ internal fun MlRouteCard(
                             fontSize   = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color      = Color.White
+                        )
+                    }
+                    // Buy Ticket: hands off to RailOne (iOS and the map: the same, next to Check Fares).
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFFFEDD5))
+                            .clickable { com.yatrain.app.services.RailOne.open(ctx) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            tr("ml.buy_ticket"),
+                            fontFamily = LedFontFamily,
+                            fontSize   = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color      = Color(0xFF9A3412)
                         )
                     }
                 }

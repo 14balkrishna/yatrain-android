@@ -13,6 +13,11 @@
     <!-- Alerts on time (falls back to inexact alarms when the user hasn't allowed exact ones) -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
+    <!-- Lets "Buy Ticket" open RailOne directly when it is installed (package visibility, Android 11+). -->
+    <queries>
+        <package android:name="org.cris.aikyam" />
+    </queries>
+
     <application
         android:name=".YatrainApplication"
         android:allowBackup="false"

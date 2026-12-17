@@ -167,8 +167,10 @@ class MumbaiLocalViewModel : ViewModel() {
         _isLoadingLive.value    = false
     }
 
-    fun onLocationResult(lat: Double, lng: Double) {
+    /** [refined]: a fresh fix after the cached one, which must not undo a station picked meanwhile. */
+    fun onLocationResult(lat: Double, lng: Double, refined: Boolean = false) {
         val nearest = nearestMlStation(lat, lng) ?: return
+        if (refined && (!fromIsAuto || _fromStation.value?.code == nearest.code)) return
         fromIsAuto = true
         _fromStation.value = nearest
         _fromQuery.value = nearest.name          // FROM shows the detected station (as iOS)
@@ -268,7 +270,7 @@ class MumbaiLocalViewModel : ViewModel() {
         val out = tt.mapNotNull { d ->
             val lv = d.trainNumber?.let { liveBy[it] }
             when {
-                lv != null -> lv.copy(isFast = lv.isFast ?: d.isFast, isAc = lv.isAc || d.isAc,
+                lv != null -> lv.copy(departureMins = d.departureMins, isFast = lv.isFast ?: d.isFast, isAc = lv.isAc || d.isAc,
                     expectedAtMs = lv.expectedAtMs ?: d.expectedAtMs, scheduledAtMs = d.scheduledAtMs)
                 complete && d.trainNumber in due -> null
                 else -> d
