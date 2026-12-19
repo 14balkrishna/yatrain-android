@@ -503,7 +503,14 @@ fun SearchScreen(
             }
 
             // Google ad banner right under the search card (seen without scrolling), not at the end of the list.
-            if (mlFromSuggestions.isEmpty() && mlToSuggestions.isEmpty() && stationSuggestions.isEmpty() && trainNameSuggestions.isEmpty()) {
+            // Hidden only while a suggestion list is actually on screen (the other tab's lists can hold stale items).
+            val suggesting = when (homeTab) {
+                HomeTab.MUMBAI_LOCAL -> !pinnedEditing && (mlFromSuggestions.isNotEmpty() || mlToSuggestions.isNotEmpty())
+                HomeTab.TICKETS_PLUS -> stationSuggestions.isNotEmpty() || trainNameSuggestions.isNotEmpty()
+                HomeTab.TRAIN -> fromSuggestions.isNotEmpty() || toSuggestions.isNotEmpty()
+                else -> false
+            }
+            if (!suggesting) {
                 item {
                     com.yatrain.app.ui.components.AdBannerCarousel(
                         isPro    = isPro,

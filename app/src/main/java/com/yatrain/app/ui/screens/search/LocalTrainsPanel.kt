@@ -1137,11 +1137,11 @@ internal fun disruption(rows: List<DisruptRow>, reachName: String, lang: String,
 
 @Composable
 private fun RescueBanner(r: Disruption, key: String) {
-    // ✕ hides it on this board for the rest of the day (as iOS); it comes back tomorrow.
+    // ✕ hides it everywhere for the rest of the day (as iOS); it comes back tomorrow.
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("yatrain_disrupt_hidden_v1", android.content.Context.MODE_PRIVATE) }
     val today = remember { java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString() }
-    var closed by remember(key) { mutableStateOf(prefs.getString(key, null) == today) }
+    var closed by remember(key) { mutableStateOf(prefs.getString("closed_on", null) == today) }
     if (closed) return
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFFFFF7ED))
         .border(1.dp, Color(0xFFFDBA74), RoundedCornerShape(10.dp)).padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
@@ -1152,7 +1152,7 @@ private fun RescueBanner(r: Disruption, key: String) {
             Text(r.body, fontSize = 13.sp, color = Color(0xFF7C2D12))
             r.best?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF166534)) }
         }
-        IconButton(onClick = { prefs.edit().putString(key, today).apply(); closed = true },
+        IconButton(onClick = { prefs.edit().putString("closed_on", today).apply(); closed = true },
             modifier = Modifier.size(32.dp).offset(y = (-8).dp)) {
             Icon(Icons.Filled.Close, tr("fav.close"), tint = Color(0xFF9A3412), modifier = Modifier.size(18.dp))
         }

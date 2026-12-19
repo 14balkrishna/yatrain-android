@@ -37,7 +37,8 @@ private val bannerUnitIds = listOf(
     if (BuildConfig.DEBUG) TEST_BANNER_ID else BuildConfig.ADMOB_BANNER_3,
 )
 
-// Auto-advancing banner carousel — 3 slots, 8-second rotation, hidden for Pro users.
+// Banner carousel: one AdView per unit, kept for the life of the strip. Nothing shows until Google sends an ad
+// (no empty white box on no-fill or no network); it then rotates every 8 s between the units that have an ad.
 @Composable
 fun AdBannerCarousel(
     isPro: Boolean,
@@ -45,25 +46,40 @@ fun AdBannerCarousel(
 ) {
     // Yatrain is free, so `isPro` is true for everyone; ads stay on unless the user still has a paid
     // subscription from before (cached by SubscriptionManager).
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = LocalContext.current
     val subscriber = remember { ctx.getSharedPreferences("yatrain_sub", android.content.Context.MODE_PRIVATE).getBoolean("is_pro", false) }
     if (subscriber) return
 
     val s = LocalStrings.current
-    val totalPages = Int.MAX_VALUE
-    val startPage  = totalPages / 2
-    val pagerState = rememberPagerState(initialPage = startPage, pageCount = { totalPages })
-
-    LaunchedEffect(pagerState) {
-        while (true) {
-            delay(8_000L)
-            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+    val loaded = remember { mutableStateListOf<Int>() }          // unit indexes that have an ad, in load order
+    val adViews = remember {
+        bannerUnitIds.mapIndexed { i, id ->
+            AdView(ctx).apply {
+                setAdSize(AdSize.BANNER)
+                setAdUnitId(id)
+                adListener = object : com.google.android.gms.ads.AdListener() {
+                    override fun onAdLoaded() {
+                        if (i !in loaded) loaded.add(i)
+                        if (BuildConfig.DEBUG) android.util.Log.d("YatrainAds", "loaded $i")
+                    }
+                    override fun onAdFailedToLoad(e: com.google.android.gms.ads.LoadAdError) {
+                        if (BuildConfig.DEBUG) android.util.Log.d("YatrainAds", "failed $i ${e.code}: ${e.message}")
+                    }
+                }
+            }
         }
     }
+    DisposableEffect(Unit) {
+        adViews.forEach { it.loadAd(AdRequest.Builder().build()) }
+        onDispose { adViews.forEach { it.destroy() } }
+    }
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(8_000L); tick++ } }
+    val current = if (loaded.isEmpty()) -1 else loaded[tick % loaded.size]
+    val shown = current >= 0
 
     Column(modifier = modifier) {
-        // Section header
-        Row(
+        if (shown) Row(
             modifier              = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 6.dp),
@@ -80,26 +96,33 @@ fun AdBannerCarousel(
             Text(s.ads, fontSize = 10.sp, color = Zinc500, fontWeight = FontWeight.Medium)
         }
 
-        // Pager with one real AdView per page
-        HorizontalPager(
-            state              = pagerState,
-            beyondViewportPageCount = 0,         // don't preload off-screen ads
-            modifier           = Modifier.fillMaxWidth()
-        ) { pageIndex ->
-            val adUnitId = bannerUnitIds[pageIndex % bannerUnitIds.size]
-            BannerAdSlot(adUnitId = adUnitId)
+        // Every AdView stays attached (0 high until it's the one showing), so each can load and refresh.
+        Box(
+            modifier         = Modifier
+                .fillMaxWidth()
+                .height(if (shown) 50.dp else 0.dp)  // AdSize.BANNER is 320×50
+                .padding(horizontal = 18.dp)
+                // No clip here: clipping the AdView's WebView into a layer leaves it blank on some devices.
+                .background(Color.White, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            adViews.forEachIndexed { i, ad ->
+                AndroidView(
+                    factory  = { ad },
+                    modifier = Modifier.size(320.dp, if (i == current) 50.dp else 0.dp)
+                )
+            }
         }
 
-        // Page-dot indicator
-        Row(
+        if (loaded.size > 1) Row(
             modifier              = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment     = Alignment.CenterVertically
         ) {
-            repeat(bannerUnitIds.size) { idx ->
-                val active = (pagerState.currentPage % bannerUnitIds.size) == idx
+            loaded.forEach { idx ->
+                val active = idx == current
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 3.dp)
@@ -109,42 +132,5 @@ fun AdBannerCarousel(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun BannerAdSlot(adUnitId: String) {
-    val context = LocalContext.current
-    val adView  = remember(adUnitId) {
-        AdView(context).apply {
-            setAdSize(AdSize.BANNER)
-            setAdUnitId(adUnitId)
-            if (BuildConfig.DEBUG) adListener = object : com.google.android.gms.ads.AdListener() {
-                override fun onAdLoaded() { android.util.Log.d("YatrainAds", "loaded") }
-                override fun onAdFailedToLoad(e: com.google.android.gms.ads.LoadAdError) {
-                    android.util.Log.d("YatrainAds", "failed ${e.code}: ${e.message}")
-                }
-            }
-        }
-    }
-
-    DisposableEffect(adView) {
-        adView.loadAd(AdRequest.Builder().build())
-        onDispose { adView.destroy() }
-    }
-
-    Box(
-        modifier          = Modifier
-            .fillMaxWidth()
-            .height(50.dp)               // AdSize.BANNER is 320×50: a fixed slot, so the loaded ad is never 0 high
-            .padding(horizontal = 18.dp)
-            // No clip here: clipping the AdView's WebView into a layer leaves it blank on some devices.
-            .background(Color.White, RoundedCornerShape(12.dp)),
-        contentAlignment  = Alignment.Center
-    ) {
-        AndroidView(
-            factory  = { adView },
-            modifier = Modifier.size(320.dp, 50.dp)
-        )
     }
 }
