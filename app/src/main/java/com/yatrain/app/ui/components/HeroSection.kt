@@ -87,11 +87,11 @@ fun HeroSection(
             ) {
                 // Yatrain logo image
                 Image(
-                    painter            = painterResource(R.drawable.yatrain_logo),
+                    painter            = painterResource(R.drawable.yatrain_logo_dark),
                     contentDescription = "Yatrain",
                     modifier           = Modifier
-                        .height(36.dp)
-                        .widthIn(max = 160.dp),
+                        .height(29.dp)
+                        .widthIn(max = 128.dp),
                     contentScale       = ContentScale.Fit,
                     alignment          = Alignment.CenterStart
                 )

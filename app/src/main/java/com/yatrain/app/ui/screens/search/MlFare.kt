@@ -74,7 +74,7 @@ val cidcoSlabs: List<MlFareSlab> = listOf(
 //  Distance calculation — cumulative haversine along the rail line
 // ─────────────────────────────────────────────────────────────────────────────
 
-private fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+internal fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
     val R    = 6371.0
     val dLat = Math.toRadians(lat2 - lat1)
     val dLng = Math.toRadians(lng2 - lng1)

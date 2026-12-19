@@ -169,6 +169,7 @@ class MumbaiLocalViewModel : ViewModel() {
 
     /** [refined]: a fresh fix after the cached one, which must not undo a station picked meanwhile. */
     fun onLocationResult(lat: Double, lng: Double, refined: Boolean = false) {
+        CommuterLocation.fix.value = lat to lng
         val nearest = nearestMlStation(lat, lng) ?: return
         if (refined && (!fromIsAuto || _fromStation.value?.code == nearest.code)) return
         fromIsAuto = true
@@ -179,10 +180,23 @@ class MumbaiLocalViewModel : ViewModel() {
         refreshBoard(isLive = true)
     }
 
+    /** Learns your routine: the usual trip in one tap. */
+    /** A usual trip from My Trains: its route on the board. */
+    fun useTrip(f: MlStation, t: MlStation) {
+        _myTrainsOnly.value = false
+        fromIsAuto = false
+        _fromStation.value = f; _fromQuery.value = f.name
+        _toStation.value = t; _toQuery.value = t.name
+        _fromSuggestions.value = emptyList(); _toSuggestions.value = emptyList()
+        refreshBoard()
+    }
+
     // ── Board calculation ─────────────────────────────────────────────────────
 
     private fun refreshBoard(isLive: Boolean = false) {
         val from = _fromStation.value ?: return
+        // Learns your routine: the trip is noted (on the phone only).
+        _toStation.value?.let { com.yatrain.app.services.local.CommuteRoutine.record(from, it) }
         val to   = _toStation.value
         viewModelScope.launch {
             _isLoadingLive.value = isLive

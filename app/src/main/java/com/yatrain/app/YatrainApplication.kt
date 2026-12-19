@@ -18,6 +18,7 @@ class YatrainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         com.yatrain.app.services.local.MumbaiTimetable.init(this)
+        com.yatrain.app.services.local.CommuteRoutine.init(this)
         if (BuildConfig.DEBUG) {
             MobileAds.setRequestConfiguration(
                 RequestConfiguration.Builder()

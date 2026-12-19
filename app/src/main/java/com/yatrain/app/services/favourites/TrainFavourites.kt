@@ -242,16 +242,17 @@ object TrainFavouritesStore {
         com.yatrain.app.services.live.ExactAlarms.set(c, atMs, pending(c, alertId))
 
     /** Live data: move today's alert for this train to the live time at the chosen station. */
-    fun applyLive(c: Context, trainNumber: String, liveAtStation: (code: String) -> Pair<Long, Int>?) {
+    fun applyLive(c: Context, trainNumber: String, liveAtStation: (code: String) -> Triple<Long, Int, String>?) {
         load(c)
         val fav = favourite(trainNumber) ?: return
         val lang = AppLanguagePrefs.get(c)
         var changed = false
         for (a in _alerts.value.filter { it.enabled && it.trainNumber == trainNumber }) {
             val code = (if (a.atDestination) fav.toCode else fav.fromCode).uppercase()
-            val (liveMs, delay) = liveAtStation(code) ?: continue
+            val (liveMs, delay, platform) = liveAtStation(code) ?: continue
             val schedMin = minutes(if (a.atDestination) fav.arrival else fav.departure) ?: continue
             val sched = LocalDate.now(IST).atStartOfDay(IST).plusMinutes(schedMin.toLong()).toInstant().toEpochMilli()
+            headsUp(c, a, fav, sched, liveMs, delay, platform)
             if (kotlin.math.abs(liveMs - sched) < 60_000) continue                // on time: nothing to move
             val fire = liveMs - a.leadMinutes * 60_000L
             if (fire < System.currentTimeMillis() + 30_000) continue
@@ -262,6 +263,55 @@ object TrainFavouritesStore {
         }
         if (changed) reschedule(c)
     }
+
+    // ── Heads-up: tell the commuter the moment their saved train changes (as iOS) ──
+    /** Within 3 h of today's trip: notify at once when the train turns late (5+ min), gets 10+ min later
+     *  than last told, or its platform at the commuter's station changes. Each change is told once. */
+    private fun headsUp(c: Context, a: TrainAlert, fav: FavouriteTrain, sched: Long, liveMs: Long, delay: Int, platform: String) {
+        val now = System.currentTimeMillis()
+        if (sched - now > 3 * 3_600_000L || liveMs < now - 10 * 60_000L) return
+        val day = java.time.Instant.ofEpochMilli(sched).atZone(IST).toLocalDate().toString()
+        val key = "${a.id}-$day"
+        val prefs = c.getSharedPreferences("yatrain_train_headsup_v1", Context.MODE_PRIVATE)
+        val told = prefs.getInt("$key.delay", 0)
+        val oldPf = prefs.getString("$key.pf", "") ?: ""
+        val pf = platform.trim().replace("—", "")
+        val lang = AppLanguagePrefs.get(c)
+        val station = StationNameL10n.name(StationNameL10n.display(if (a.atDestination) fav.toName else fav.fromName), lang)
+        val hhmm = java.time.Instant.ofEpochMilli(liveMs).atZone(IST).toLocalTime()
+            .format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
+        val bodies = mutableListOf<String>()
+        val ed = prefs.edit()
+        // Only this trip's day is kept, so the file stays small.
+        prefs.all.keys.filter { !it.contains(day) }.forEach { ed.remove(it) }
+        if (delay >= 5 && (told == 0 || delay >= told + 10)) {
+            bodies += IosStrings.f("fav.h.late", lang, fav.number, delay, hhmm, station); ed.putInt("$key.delay", delay)
+        }
+        if (pf.isNotEmpty()) {
+            if (oldPf.isNotEmpty() && oldPf != pf) bodies += IosStrings.f("fav.h.platform", lang, fav.number, pf, station)
+            ed.putString("$key.pf", pf)
+        }
+        ed.apply()
+        if (bodies.isEmpty()) return
+        val title = if (fav.name.isBlank()) IosStrings.f("fav.n.title_no_name", lang, fav.number)
+                    else IosStrings.f("fav.n.title", lang, fav.name, fav.number)
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            nm.createNotificationChannel(NotificationChannel(HEADSUP_CHANNEL, "Train changes", NotificationManager.IMPORTANCE_HIGH))
+        val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP); putExtra("open_train", fav.number)
+        }
+        val body = bodies.joinToString("\n")
+        val n = NotificationCompat.Builder(c, HEADSUP_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title).setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true)
+            .apply { open?.let { setContentIntent(PendingIntent.getActivity(c, key.hashCode(), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)) } }
+            .build()
+        try { nm.notify(("th$key$now").hashCode(), n) } catch (_: SecurityException) {}
+    }
+    private const val HEADSUP_CHANNEL = "train_changes"
 
     // ── Notification ────────────────────────────────────────────────────────────
     fun notify(c: Context, alertId: String) {

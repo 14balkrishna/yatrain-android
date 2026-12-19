@@ -22,6 +22,9 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import com.yatrain.app.services.local.MumbaiTimetable
+import com.yatrain.app.services.local.NextTrainWidget
+import com.yatrain.app.services.local.TrainVoice
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yatrain.app.i18n.IosStrings
 import com.yatrain.app.i18n.LocalStrings
 import com.yatrain.app.i18n.StationNameL10n
 import com.yatrain.app.i18n.TrainNameL10n
@@ -466,6 +470,20 @@ private fun CompactTrainCard(
     status: String? = null,
     /** The train's every halt with the moving train, in place of the plain stop list. */
     timeline: TimelineSpec? = null,
+    /** Fast or slow advisor line under the train's ends. */
+    tip: TrainTip? = null,
+    /** Learns your routine: this train was opened or followed on the commuter's route. */
+    onNote: (() -> Unit)? = null,
+    /** Crowd signal (peak-hour estimate): 2 packed, 1 busy, 0 easier; null = none. */
+    crowd: Int? = null,
+    /** Trust label beside the platform: false for trains that have gone. */
+    showTrust: Boolean = true,
+    /** The station board tracks this train live (no live position of its own yet). */
+    boardLive: Boolean = false,
+    /** Share my live trip (today's trains only). */
+    share: ShareTrip? = null,
+    /** Will I make it? on foot to the station. */
+    walk: WalkTip? = null,
 ) {
     val lang = LocalStrings.current.langCode
     var expanded by remember { mutableStateOf(false) }
@@ -521,6 +539,15 @@ private fun CompactTrainCard(
                         } else append(trainLine)
                     }, fontSize = 13.sp, color = Color(0xFF111827), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).clearAndSetSemantics { })
+                if (walk != null) WalkLine(walk)
+                if (tip != null) Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(if (tip.wait) Color(0xFFFFEDD5) else Color(0xFFDCFCE7))
+                        .padding(horizontal = 8.dp, vertical = 3.dp).semantics(mergeDescendants = true) { },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val c = if (tip.wait) Color(0xFF9A3412) else Color(0xFF166534)
+                    Icon(if (tip.wait) Icons.Filled.HourglassTop else Icons.Filled.Bolt, null, tint = c, modifier = Modifier.size(12.dp))
+                    Text(tip.text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c, lineHeight = 14.sp)
+                }
                 // "PF: 1" · Stops · Track live
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val pfA11y = trf("bw.pf", platform?.takeIf { it.isNotBlank() } ?: "–")
@@ -529,7 +556,9 @@ private fun CompactTrainCard(
                             withStyle(androidx.compose.ui.text.SpanStyle(fontSize = 18.sp)) { append(platform?.takeIf { it.isNotBlank() } ?: "–") }
                         }, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp,
                         color = if (platform.isNullOrBlank()) Zinc400 else Color(0xFF111827), maxLines = 1, softWrap = false,
-                        modifier = Modifier.weight(1f).clearAndSetSemantics { contentDescription = pfA11y })
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = pfA11y })
+                    if (showTrust && status == null && number != null) TrustChip(number, delay, boardLive)
+                    Spacer(Modifier.weight(1f))
                     // Fav | Stops | Live — line icons, no box; the card keeps its height.
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (number != null && favourite != null) {
@@ -543,7 +572,7 @@ private fun CompactTrainCard(
                         }
                         val stopsLabel = tr(if (expanded) "bw.hide_btn" else "bw.stops_btn")
                         // Stop hand with an arrow over its palm: ↓ shows the stops, ↑ hides them.
-                        CardIcon(stopsLabel, { expanded = !expanded }) {
+                        CardIcon(stopsLabel, { expanded = !expanded; if (expanded) onNote?.invoke() }) {
                             Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.PanTool, null, tint = StopsRed, modifier = Modifier.size(21.dp))
                                 Icon(if (expanded) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward, null, tint = Color.Black,
@@ -558,6 +587,12 @@ private fun CompactTrainCard(
         }
         if (expanded) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(if (ladies) CardPink.copy(alpha = 0.25f) else Color(0xFFEEF1F6)))
+            if (share != null && number != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShareTripButton(share, number, delay)
+                if (share.departsSchedMs != null) FollowButton(share, number, delay, onNote)
+                if (share.departsSchedMs != null && share.voice != null) SpeakButton(share, number, delay)
+            }
+            if (crowd != null) CrowdLine(crowd)
             if (timeline != null && hasTimeline(timeline.number)) Box(Modifier.padding(12.dp)) { TrainTimeline(timeline) }
             else Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val st = stops
@@ -600,6 +635,159 @@ private fun CompactTrainCard(
                 }
             }
         }
+    }
+}
+
+/** Trust label: where this card's time comes from. LIVE when RailRadar is tracking the train itself,
+ *  EXPECTED when only the station board predicts it, else TIMETABLE — so nobody mistakes a guess for a fact. As iOS. */
+@Composable
+private fun TrustChip(number: String, boardDelay: Int, boardLive: Boolean) {
+    val positions by TrainPositions.positions.collectAsState()
+    val runs by TrainPositions.runs.collectAsState()
+    val p = positions[number]
+    val tracked = p?.state == TrainPositions.State.RUNNING && !p.estimated
+    val delay = maxOf(0, minOf(boardDelay, runs[number]?.delay ?: boardDelay))
+    val late = delay >= 2
+    val (text, fg, bg) = when {
+        tracked && late -> Triple(trf("trust.live_late", delay), Color(0xFFB91C1C), Color(0xFFFEE2E2))
+        tracked -> Triple(tr("trust.live_ontime"), Color(0xFF166534), Color(0xFFDCFCE7))
+        late -> Triple(trf("trust.expected_late", delay), Color(0xFF9A3412), Color(0xFFFFEDD5))
+        boardLive -> Triple(tr("trust.expected_ontime"), Color(0xFF1E40AF), Color(0xFFDBEAFE))
+        else -> Triple(tr("trust.timetable"), Color(0xFF6B7280), Color(0xFFF3F4F6))
+    }
+    Text(text, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 6.dp, vertical = 2.dp))
+}
+
+/** What "Share my trip" needs besides the live state: the card's time and train, and where the commuter gets off. */
+data class ShareTrip(val time: String, val trainLine: String, val reachName: String? = null, val reachSchedMs: Long? = null,
+                     /** Follow on lock screen: the route title and when the train is due at the commuter's station. */
+                     val route: String = "", val departsSchedMs: Long? = null,
+                     /** Voice in your language: what to read aloud (minutes and delay are filled in live). */
+                     val voice: TrainVoice.Say? = null)
+
+/** Share my live trip: which train, where it is now, how late, and when it reaches the commuter's stop. As iOS. */
+@Composable
+private fun ShareTripButton(s: ShareTrip, number: String, boardDelay: Int) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val lang = LocalStrings.current.langCode
+    val positions by TrainPositions.positions.collectAsState()
+    val runs by TrainPositions.runs.collectAsState()
+    val label = tr("share.trip.btn")
+    Row(Modifier.padding(start = 12.dp, top = 10.dp).clip(RoundedCornerShape(50)).background(FavBlue.copy(alpha = 0.08f))
+        .clickable(onClickLabel = label) {
+            val p = positions[number]
+            val delay = maxOf(0, minOf(boardDelay, runs[number]?.delay ?: boardDelay))
+            // "5:28P" (the card's compact time) reads as "5:28 PM" in a message.
+            val time = s.time.replace(Regex("(\\d)\\s*([AP])M?$"), "$1 $2M")
+            val parts = mutableListOf(IosStrings.f("share.trip.on", lang, time, s.trainLine))
+            if (p != null && p.state == TrainPositions.State.RUNNING && p.stationName.isNotBlank()) {
+                val at = StationNameL10n.name(StationNameL10n.display(p.stationName), lang, p.stationCode.ifBlank { null })
+                parts += if (delay >= 2) IosStrings.f("share.trip.pos_late", lang, at, delay) else IosStrings.f("share.trip.pos_ontime", lang, at)
+            } else if (delay >= 2) parts += IosStrings.f("share.trip.late", lang, delay)
+            if (s.reachName != null && s.reachSchedMs != null) {
+                val t = java.time.Instant.ofEpochMilli(s.reachSchedMs + delay * 60_000L).atZone(java.time.ZoneId.of("Asia/Kolkata"))
+                    .format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
+                parts += IosStrings.f("share.trip.reach", lang, s.reachName, t)
+            }
+            parts += IosStrings.f("share.trip.footer", lang)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, parts.joinToString(" "))
+            ctx.startActivity(android.content.Intent.createChooser(send, label))
+        }.padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Filled.Share, null, tint = FavBlue, modifier = Modifier.size(15.dp))
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = FavBlue)
+    }
+}
+
+/** Follow on lock screen: an ongoing notification counting down to this train's departure (as iOS's Live Activity). */
+@Composable
+private fun FollowButton(s: ShareTrip, number: String, boardDelay: Int, onNote: (() -> Unit)? = null) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val lang = LocalStrings.current.langCode
+    val positions by TrainPositions.positions.collectAsState()
+    val runs by TrainPositions.runs.collectAsState()
+    var on by remember { mutableStateOf(NextTrainWidget.following == number) }
+    val delay = maxOf(0, minOf(boardDelay, runs[number]?.delay ?: boardDelay))
+    val p = positions[number]
+    val status = listOfNotNull(
+        if (delay >= 2) IosStrings.f("lock.late", lang, delay) else IosStrings.f("lock.ontime", lang),
+        p?.takeIf { it.state == TrainPositions.State.RUNNING && it.stationName.isNotBlank() }?.let {
+            IosStrings.f("ml.pos.at", lang, StationNameL10n.name(StationNameL10n.display(it.stationName), lang, it.stationCode.ifBlank { null })) }
+    ).joinToString(" · ")
+    val departs = (s.departsSchedMs ?: 0L) + delay * 60_000L
+    // While followed: the notification keeps the live delay and position (the card refreshes them).
+    if (on) LaunchedEffect(status, departs) { NextTrainWidget.follow(ctx, number, s.trainLine, s.route, departs, status) }
+    val label = tr(if (on) "lock.stop" else "lock.follow")
+    val color = if (on) Color(0xFF6B7280) else Color(0xFF6D28D9)
+    Row(Modifier.padding(top = 10.dp).clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.08f))
+        .clickable(onClickLabel = label) {
+            if (on) NextTrainWidget.stop(ctx) else { NextTrainWidget.follow(ctx, number, s.trainLine, s.route, departs, status); onNote?.invoke() }
+            on = !on
+        }.padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(if (on) Icons.Filled.LockOpen else Icons.Filled.Lock, null, tint = color, modifier = Modifier.size(15.dp))
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color)
+    }
+}
+
+/**
+ * Crowd signal, as an estimate from the hour and the direction (as iOS CrowdGuess.swift): towards town in
+ * the morning rush and away from it in the evening rush is packed; the other way, or the edges of the rush,
+ * busy; otherwise easier. Saturday one step lighter; no guess on Sundays or for trains that neither start nor
+ * end in town. 2 packed, 1 busy, 0 easier, null none. [minute] is the minute of day at the commuter's station.
+ */
+object CrowdGuess {
+    private val town = listOf("CSMT", "CST", "CHURCHGATE", "DADAR", "MUMBAI CENTRAL", "PAREL")
+    private fun isTown(s: String) = s.uppercase().let { u -> town.any { it in u } }
+
+    fun level(name: String, destination: String, minute: Int): Int? {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata"))
+        val weekday = cal.get(java.util.Calendar.DAY_OF_WEEK)
+        if (weekday == java.util.Calendar.SUNDAY) return null
+        val ends = name.replace(Regex("\\s+(AC\\s+)?((Fast|Slow|Semi[\\s-]?Fast)\\s+)?(EMU\\s+)?Local\\s*$", RegexOption.IGNORE_CASE), "")
+            .trim().split(" - ")
+        val src = if (ends.size >= 2) ends.first() else ""
+        val dst = if (ends.size >= 2) ends.last() else destination
+        val toward = isTown(dst) && !isTown(src)
+        val away = isTown(src) && !isTown(dst)
+        if (!toward && !away) return null
+        val m = minute
+        val amPeak = m in 450..660; val amEdge = m in 420 until 450 || m in 661 until 720
+        val pmPeak = m in 1020..1290; val pmEdge = m in 990 until 1020 || m in 1291 until 1350
+        var level = if (toward) (if (amPeak) 2 else if (amEdge || pmPeak) 1 else 0)
+                    else (if (pmPeak) 2 else if (pmEdge || amPeak) 1 else 0)
+        if (weekday == java.util.Calendar.SATURDAY) level = maxOf(0, level - 1)
+        return level
+    }
+}
+
+@Composable
+private fun CrowdLine(level: Int) {
+    val color = when (level) { 2 -> Color(0xFFB91C1C); 1 -> Color(0xFF9A3412); else -> Color(0xFF15803D) }
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Filled.Groups, null, tint = color, modifier = Modifier.size(15.dp))
+        Text(tr(when (level) { 2 -> "crowd.packed"; 1 -> "crowd.busy"; else -> "crowd.light" }),
+            fontSize = 13.sp, fontWeight = FontWeight.Medium, color = color)
+    }
+}
+
+/** Voice in your language: reads the train aloud (as iOS). */
+@Composable
+private fun SpeakButton(s: ShareTrip, number: String, boardDelay: Int) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val lang = LocalStrings.current.langCode
+    val runs by TrainPositions.runs.collectAsState()
+    val delay = maxOf(0, minOf(boardDelay, runs[number]?.delay ?: boardDelay))
+    val label = tr("voice.btn")
+    Box(Modifier.padding(top = 10.dp).clip(RoundedCornerShape(50)).background(FavBlue.copy(alpha = 0.08f))
+        .clickable(onClickLabel = label) {
+            val mins = Math.floorDiv((s.departsSchedMs ?: 0L) + delay * 60_000L - System.currentTimeMillis(), 60_000L).toInt()
+            s.voice?.let { TrainVoice.speak(ctx, it.copy(minutes = mins, late = delay), lang) }
+        }.padding(horizontal = 11.dp, vertical = 6.dp).semantics { contentDescription = label }) {
+        @Suppress("DEPRECATION") Icon(Icons.Filled.VolumeUp, null, tint = FavBlue, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -713,7 +901,9 @@ private fun PositionLine(number: String?, fallbackName: String, minsAway: Int?, 
  */
 @Composable
 fun MyTrainsList(favs: List<FavouriteTrain>, onOpen: (LocalTrainRow, MlStation, MlStation) -> Unit,
-                 onTrackLive: ((LocalTrainRow) -> Unit)? = null) {
+                 onTrackLive: ((LocalTrainRow) -> Unit)? = null,
+                 near: MlStation? = null, onUseTrip: (MlStation, MlStation) -> Unit = { _, _ -> }) {
+    val usuals by com.yatrain.app.services.local.CommuteRoutine.usuals.collectAsState()
     val lang = LocalStrings.current.langCode
     val zone = java.time.ZoneId.of("Asia/Kolkata")
     val midnight = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -735,14 +925,16 @@ fun MyTrainsList(favs: List<FavouriteTrain>, onOpen: (LocalTrainRow, MlStation, 
         .map { (_, v) -> Trip(v.first().first, v.first().second, v.map { it.third }.sortedBy { it.atMs }) }
         .sortedBy { it.rows.first().atMs }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        if (trips.isEmpty()) Text(tr("bw.my_trains_empty"), fontSize = 13.sp, color = Zinc500,
+        UsualSection(usuals, near, onUseTrip)
+        if (trips.isEmpty() && usuals.isEmpty()) Text(tr("bw.my_trains_empty"), fontSize = 13.sp, color = Zinc500,
             modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
         trips.forEach { t ->
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.Favorite, null, tint = FavBlue, modifier = Modifier.size(13.dp))
+                // Long names wrap: never cut off.
                 Text(StationNameL10n.name(t.from.name, lang) +
                         (if (t.to.code != t.from.code) " → " + StationNameL10n.name(t.to.name, lang) else ""),
-                    fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CardNavy, maxLines = 1)
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CardNavy)
             }
             t.rows.forEach { r -> key(r.number) {
                 RouteCard(r, true, t.from, t.to, lang, true, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r, t.from, t.to) }
@@ -751,23 +943,262 @@ fun MyTrainsList(favs: List<FavouriteTrain>, onOpen: (LocalTrainRow, MlStation, 
     }
 }
 
+private val RoutinePurple = Color(0xFF6D28D9)
+
+/** Your usual trips (Learns your routine), at the top of My Trains. As iOS usualSection. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null, emptyText: String? = null,
-                   day: DayView? = null) {
+private fun UsualSection(usuals: List<com.yatrain.app.services.local.CommuteRoutine.Usual>, near: MlStation?,
+                         onUseTrip: (MlStation, MlStation) -> Unit) {
+    if (usuals.isEmpty()) return
+    val R = com.yatrain.app.services.local.CommuteRoutine
+    val list = R.ordered(usuals, near)
+    var timeFor by remember { mutableStateOf<com.yatrain.app.services.local.CommuteRoutine.Usual?>(null) }
+    var askForget by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Outlined.Autorenew, null, tint = RoutinePurple, modifier = Modifier.size(14.dp))
+            Text(tr("routine.section"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = RoutinePurple)
+        }
+        list.forEachIndexed { i, u -> key(u.id) {
+            UsualCard(u, now = i == 0 && R.isNow(u, near), onUse = { R.stations(u)?.let { (f, t) -> onUseTrip(f, t) } },
+                onChangeTime = { timeFor = u }, onNotMine = { R.hide(u) }, onForget = { askForget = true })
+        } }
+    }
+    timeFor?.let { u ->
+        val state = androidx.compose.material3.rememberTimePickerState(u.minute / 60, u.minute % 60, false)
+        AlertDialog(onDismissRequest = { timeFor = null },
+            title = { Text(tr("routine.change_time")) },
+            text = { androidx.compose.material3.TimePicker(state) },
+            confirmButton = { TextButton({ R.setTime(u, state.hour * 60 + state.minute); timeFor = null }) { Text(tr("routine.save")) } },
+            dismissButton = { TextButton({ timeFor = null }) { Text(tr("fav.close")) } })
+    }
+    if (askForget) AlertDialog(onDismissRequest = { askForget = false },
+        title = { Text(tr("routine.forget_q")) },
+        confirmButton = { TextButton({ askForget = false; R.forget() }) { Text(tr("routine.forget"), color = Color(0xFFB91C1C)) } },
+        dismissButton = { TextButton({ askForget = false }) { Text(tr("fav.close")) } })
+}
+
+/** One usual trip. From and To each get their own line and wrap: a long name is never cut off. */
+@Composable
+private fun UsualCard(u: com.yatrain.app.services.local.CommuteRoutine.Usual, now: Boolean, onUse: () -> Unit,
+                      onChangeTime: () -> Unit, onNotMine: () -> Unit, onForget: () -> Unit) {
     val lang = LocalStrings.current.langCode
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        when {
-            loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-            rows.isEmpty() -> Text(emptyText ?: if (day != null) tr("ml.no_trains_route") else AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
-            day != null && rows.any { it.atMs > 0 } -> DayList(rows, { it.atMs }, { it.number }, day) { r ->
-                RouteCard(r, countdown, from, to, lang, day.liveDay, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } }
-            else -> rows.forEach { r -> key(r.number) { RouteCard(r, countdown, from, to, lang, true, onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } } }
+    val R = com.yatrain.app.services.local.CommuteRoutine
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(if (now) Color(0xFFF5F0FF) else Color.White)
+        .border(if (now) 1.5.dp else 1.dp, if (now) RoutinePurple.copy(alpha = 0.5f) else Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
+        .clickable(onClick = onUse).padding(12.dp), verticalAlignment = Alignment.Top) {
+        // From ● — To ●, as the stops timeline.
+        Column(Modifier.padding(top = 6.dp, end = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(9.dp).border(2.dp, RoutinePurple, CircleShape))
+            Box(Modifier.width(2.dp).height(18.dp).background(RoutinePurple.copy(alpha = 0.35f)))
+            Box(Modifier.size(9.dp).clip(CircleShape).background(RoutinePurple))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(StationNameL10n.name(u.fromName, lang), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = CardNavy)
+            Text(StationNameL10n.name(u.toName, lang), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = CardNavy)
+            Text(if (u.suggested) tr("routine.suggested")
+                 else R.daysText(u.days, lang) + " · " + IosStrings.f("routine.around", lang, R.clock(u.minute)),
+                fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF4B5563))
+            if (u.trainNumber != null && u.trainTime != null)
+                Text(IosStrings.f("routine.train", lang, R.clock(R.hhmm(u.trainTime) ?: u.minute), u.trainNumber),
+                    fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = RoutinePurple)
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (now) Text(tr("routine.now"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(RoutinePurple).padding(horizontal = 8.dp, vertical = 3.dp))
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.MoreHoriz, tr("routine.change_time"), tint = Color(0xFF6B7280))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!u.suggested) DropdownMenuItem(text = { Text(tr("routine.change_time")) }, onClick = { menu = false; onChangeTime() })
+                    DropdownMenuItem(text = { Text(tr("routine.not_mine")) }, onClick = { menu = false; onNotMine() })
+                    DropdownMenuItem(text = { Text(tr("routine.forget"), color = Color(0xFFB91C1C)) }, onClick = { menu = false; onForget() })
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to: MlStation, lang: String, liveDay: Boolean, onTrackLive: (() -> Unit)? = null, onOpen: () -> Unit) {
+fun LocalRouteList(rows: List<LocalTrainRow>, loading: Boolean, countdown: Boolean, from: MlStation, to: MlStation, onOpen: (LocalTrainRow) -> Unit, onTrackLive: ((LocalTrainRow) -> Unit)? = null, emptyText: String? = null,
+                   day: DayView? = null) {
+    val lang = LocalStrings.current.langCode
+    // Fast or slow advisor: today, which of the next trains gets there first (iOS: BetweenResultsList.advise).
+    val runs by com.yatrain.app.services.live.TrainPositions.runs.collectAsState()
+    val reachName = StationNameL10n.name(rows.firstOrNull()?.changeAt ?: to.name, lang)
+    val tips = if (countdown && (day?.liveDay ?: true))
+                   adviseTrains(rows, reachName, lang, runs.mapValues { it.value.delay })
+               else emptyMap()
+    val fix by CommuterLocation.fix.collectAsState()
+    val walks = if (countdown && day?.liveDay == true) {
+        val now = System.currentTimeMillis()
+        walkTips(rows.filter { it.atMs > 0 }.map { r -> Triple(r.number, Math.floorDiv(r.atMs - now, 60_000L).toInt(),
+            maxOf(0, minOf(r.delay, runs[r.number]?.delay ?: r.delay))) }, fix?.let { haversineKm(it.first, it.second, from.lat, from.lng) }, lang)
+    } else emptyMap()
+    // Next train on the home screen: the route's next trains go to the widget (as iOS).
+    val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    if (countdown && day?.liveDay == true) {
+        val now = System.currentTimeMillis()
+        val next = rows.filter { it.atMs > 0 }.map { it to maxOf(0, minOf(it.delay, runs[it.number]?.delay ?: it.delay)) }
+            .filter { (r, d) -> r.atMs + d * 60_000L >= now }.take(8).sortedBy { (r, d) -> r.atMs + d * 60_000L }
+        val title = StationNameL10n.name(from.name, lang) + " → " + reachName
+        val key = next.joinToString(",") { (r, d) -> "${r.number}:$d:${r.platform}" } + title
+        LaunchedEffect(key) {
+            NextTrainWidget.save(appCtx, NextTrainWidget.Snapshot(title, next.map { (r, d) ->
+                val speed = when (r.speed) { BwSpeed.FAST -> IosStrings.f("bw.fast", lang); BwSpeed.SLOW -> IosStrings.f("bw.slow", lang); else -> "" }
+                NextTrainWidget.Train(r.atMs + d * 60_000L, r.departure.to12Hour().replace(Regex("(\\d)\\s*([AP])M?$"), "$1 $2M"),
+                    listOf(speed, r.platform.takeIf { it.isNotBlank() }?.let { IosStrings.f("bw.pf", lang, it) } ?: "").filter { it.isNotBlank() }.joinToString(" · "),
+                    if (d >= 2) IosStrings.f("lock.late", lang, d) else "")
+            }, IosStrings.f("widget.empty", lang)))
+        }
+    }
+    // Disruption rescue: many of the next trains badly late (as iOS).
+    val rescue = if (countdown && day?.liveDay == true) {
+        val now = System.currentTimeMillis()
+        disruption(rows.filter { it.atMs > 0 }.map { r ->
+            DisruptRow(Math.floorDiv(r.atMs - now, 60_000L).toInt(), maxOf(0, minOf(r.delay, runs[r.number]?.delay ?: r.delay)),
+                r.durationMin, r.departure.to12Hour().replace(Regex("(\\d)\\s*([AP])M?$"), "$1 $2M"))
+        }, reachName, lang, fix?.let { haversineKm(it.first, it.second, from.lat, from.lng) })
+    } else null
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        when {
+            loading && rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
+            rows.isEmpty() -> Text(emptyText ?: if (day != null) tr("ml.no_trains_route") else AndroidExtraStrings.t("no_direct_route", lang), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+            // A late train counts as gone only once it has actually left (its delay is added), as iOS.
+            day != null && rows.any { it.atMs > 0 } -> DayList(rows, { it.atMs }, { it.number }, day,
+                leavesMs = { if (day.liveDay) it.atMs + maxOf(0, it.delay) * 60_000L else it.atMs }, banner = rescue,
+                bannerKey = "${from.code}|${from.name}>${to.code}|${to.name}") { r ->
+                RouteCard(r, countdown, from, to, lang, day.liveDay, tips[r.number], walk = walks[r.number], onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } }
+            else -> rows.forEach { r -> key(r.number) { RouteCard(r, countdown, from, to, lang, true, tips[r.number], onTrackLive = onTrackLive?.let { cb -> { cb(r) } }) { onOpen(r) } } }
+        }
+    }
+}
+
+/** The commuter's last location fix (set whenever the board locates them). */
+object CommuterLocation { val fix = kotlinx.coroutines.flow.MutableStateFlow<Pair<Double, Double>?>(null) }
+
+/** Will I make it? 0 = leave in N min, 1 = leave now, 2 = can't be caught on foot. */
+data class WalkTip(val text: String, val kind: Int)
+
+/** As iOS: within 3 km, minutes on foot (≈ 1.3 × straight line at 4.8 km/h, plus 2 min to the platform)
+ *  against the next trains' live departures ([rows]: number, minutes from now, live delay). */
+internal fun walkTips(rows: List<Triple<String, Int, Int>>, km: Double?, lang: String): Map<String, WalkTip> {
+    if (km == null || km > 3) return emptyMap()
+    val walk = Math.ceil(km * 1.3 / 4.8 * 60).toInt() + 2
+    val out = HashMap<String, WalkTip>()
+    val missed = mutableListOf<String>()
+    for ((no, mins, delay) in rows.filter { it.second + it.third >= 0 }.take(40)) {
+        val leave = mins + delay - walk
+        if (leave < 0) { out[no] = WalkTip(IosStrings.f("walk.miss", lang, walk), 2); missed += no; continue }
+        // At most 3 "can't make it" lines just before the first train that can still be caught.
+        missed.dropLast(3).forEach { out.remove(it) }
+        out[no] = if (leave <= 1) WalkTip(IosStrings.f("walk.now", lang, walk), 1) else WalkTip(IosStrings.f("walk.go", lang, leave, walk), 0)
+        break
+    }
+    return out
+}
+
+@Composable
+private fun WalkLine(w: WalkTip) {
+    val (fg, bg) = when (w.kind) { 0 -> Color(0xFF166534) to Color(0xFFDCFCE7); 1 -> Color(0xFF9A3412) to Color(0xFFFFEDD5)
+                                   else -> Color(0xFF6B7280) to Color(0xFFF3F4F6) }
+    Row(Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 8.dp, vertical = 3.dp).semantics(mergeDescendants = true) { },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(@Suppress("DEPRECATION") Icons.Filled.DirectionsWalk, null, tint = fg, modifier = Modifier.size(12.dp))
+        Text(w.text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = fg, lineHeight = 14.sp)
+    }
+}
+
+/** One train for [disruption]: minutes from now (timetable), live delay, minutes to the stop, card time. */
+data class DisruptRow(val minutes: Int, val delay: Int, val durationMin: Int?, val time: String)
+/** The disruption banner's two lines: how bad, and (between two stations) the train that gets there first. */
+data class Disruption(val body: String, val best: String?)
+
+/** Disruption rescue, as iOS: 3+ of the next 8 trains 15+ min late. */
+internal fun disruption(rows: List<DisruptRow>, reachName: String, lang: String, km: Double? = null): Disruption? {
+    val next = rows.filter { it.minutes + it.delay >= 0 }.take(8)
+    val late = next.map { it.delay }.filter { it >= 15 }.sorted()
+    if (late.size < 3) return null
+    val body = IosStrings.f("disrupt.body", lang, late.size, next.size, late[late.size / 2])
+    // Only a train the commuter can still reach (on foot, when they're near the station).
+    val walk = km?.takeIf { it <= 3 }?.let { Math.ceil(it * 1.3 / 4.8 * 60).toInt() + 2 } ?: 0
+    val b = next.filter { it.durationMin != null && it.minutes + it.delay >= walk }.minByOrNull { it.minutes + it.delay + it.durationMin!! }
+    val best = b?.let {
+        val reach = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).plusMinutes((it.minutes + it.delay + it.durationMin!!).toLong())
+            .format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
+        IosStrings.f("disrupt.best", lang, reachName, it.time, reach)
+    }
+    return Disruption(body, best)
+}
+
+@Composable
+private fun RescueBanner(r: Disruption, key: String) {
+    // ✕ hides it on this board for the rest of the day (as iOS); it comes back tomorrow.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("yatrain_disrupt_hidden_v1", android.content.Context.MODE_PRIVATE) }
+    val today = remember { java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString() }
+    var closed by remember(key) { mutableStateOf(prefs.getString(key, null) == today) }
+    if (closed) return
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFFFFF7ED))
+        .border(1.dp, Color(0xFFFDBA74), RoundedCornerShape(10.dp)).padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Filled.Warning, null, tint = Color(0xFFB45309), modifier = Modifier.size(18.dp))
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(tr("disrupt.title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7C2D12))
+            Text(r.body, fontSize = 13.sp, color = Color(0xFF7C2D12))
+            r.best?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF166534)) }
+        }
+        IconButton(onClick = { prefs.edit().putString(key, today).apply(); closed = true },
+            modifier = Modifier.size(32.dp).offset(y = (-8).dp)) {
+            Icon(Icons.Filled.Close, tr("fav.close"), tint = Color(0xFF9A3412), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** A line under a train: "Wait for the 9:12 PM: …" ([wait]) or "Reaches Dadar 6 min before the 9:08 PM". */
+data class TrainTip(val text: String, val wait: Boolean)
+
+/**
+ * Fast or slow advisor, as iOS: for the next few trains, is there one leaving up to 20 min later that gets
+ * there 3+ min sooner, counting each train's live delay? Keyed by train number.
+ */
+internal fun adviseTrains(rows: List<LocalTrainRow>, station: String, lang: String,
+                          runDelays: Map<String, Int> = emptyMap()): Map<String, TrainTip> {
+    val now = System.currentTimeMillis()
+    fun leaves(r: LocalTrainRow) = if (r.atMs > 0) Math.floorDiv(r.atMs - now, 60_000L).toInt() else r.minutes
+    val list = rows.filter { !it.past && it.durationMin != null && leaves(it) + maxOf(0, it.delay) >= -1 }.take(10)
+    // The station board can predict a delay for a train its own live feed shows on time (97238: board 21 min,
+    // train "at Thane, 0 min"): the smaller wins. A lost train's feed delay runs away, so it never raises one.
+    fun delay(r: LocalTrainRow) = maxOf(0, minOf(r.delay, runDelays[r.number] ?: r.delay))
+    fun arrives(r: LocalTrainRow) = leaves(r) + delay(r) + (r.durationMin ?: 0)
+    // "5:41P", or "5:41P (97402)" when another train leaves at the same time.
+    fun label(r: LocalTrainRow) = r.departure.to12Hour().let { t ->
+        if (list.any { it.departure == r.departure && it.number != r.number }) "$t (${r.number})" else t }
+    val out = HashMap<String, TrainTip>()
+    list.take(4).forEachIndexed { i, a ->
+        if (out.containsKey(a.number)) return@forEachIndexed
+        val b = list.drop(i + 1).filter { leaves(it) >= leaves(a) && leaves(it) - leaves(a) <= 20 }.minByOrNull(::arrives)
+            ?: return@forEachIndexed
+        val gain = arrives(a) - arrives(b)
+        if (gain < 3) return@forEachIndexed
+        out[a.number] = TrainTip(IosStrings.f("ml.adv.wait", lang, label(b), station, gain), true)
+        out.putIfAbsent(b.number, TrainTip(IosStrings.f("ml.adv.faster", lang, station, gain, label(a)), false))
+    }
+    return out
+}
+
+private fun speedWord(s: BwSpeed, lang: String) = when (s) {
+    BwSpeed.FAST, BwSpeed.SEMI -> IosStrings.t("bw.fast", lang)
+    BwSpeed.SLOW -> IosStrings.t("bw.slow", lang)
+    else -> ""
+}
+
+@Composable
+private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to: MlStation, lang: String, liveDay: Boolean, tip: TrainTip? = null, walk: WalkTip? = null, onTrackLive: (() -> Unit)? = null, onOpen: () -> Unit) {
     val dest = StationNameL10n.name(r.changeAt ?: to.name, lang)
     // As the station board: the train's own ends — "98550 : VASHI - CSMT"
     val line = r.number + (r.name.takeIf { it.isNotBlank() }?.let { " : " + trainEnds(it, lang) } ?: "")
@@ -800,7 +1231,16 @@ private fun RouteCard(r: LocalTrainRow, countdown: Boolean, from: MlStation, to:
                              MumbaiLocalNetwork.find(r.changeAt ?: to.name) ?: MumbaiLocalNetwork.find(r.toCode))
             }
         },
-        onOpen = onOpen, onTrackLive = onTrackLive,
+        onOpen = onOpen, onTrackLive = onTrackLive, tip = tip, walk = walk, showTrust = liveDay && fromNow + maxOf(0, r.delay) >= 0, boardLive = r.live,
+        onNote = if (liveDay && r.changeAt == null) ({ com.yatrain.app.services.local.CommuteRoutine.noteTrain(from, to, r.number, r.departure) }) else null,
+        crowd = if (!liveDay || fromNow + maxOf(0, r.delay) < 0) null else r.departure.split(":").let { p ->
+            if (p.size < 2) null else CrowdGuess.level(r.name, to.name, (p[0].toIntOrNull() ?: 0) * 60 + (p[1].take(2).toIntOrNull() ?: 0)) },
+        share = if (!liveDay || fromNow + maxOf(0, r.delay) < -120) null else ShareTrip(r.departure.to12Hour(), line, dest,
+            (if (r.atMs > 0) r.atMs else nextAtMs(r.departure, r.tomorrow))?.let { at -> r.durationMin?.let { at + it * 60_000L } },
+            route = StationNameL10n.name(from.name, lang) + " → " + dest,
+            departsSchedMs = (if (r.atMs > 0) r.atMs else nextAtMs(r.departure, r.tomorrow))?.takeIf { fromNow + maxOf(0, r.delay) >= 0 },
+            voice = TrainVoice.Say(r.departure.to12Hour().replace(Regex("(\\d)\\s*([AP])M?$"), "$1 $2M"),
+                speedWord(r.speed, lang), speedWord(r.speed, "en"), dest, r.changeAt ?: to.name, r.platform ?: "", 0, 0)),
         favourite = { FavouriteTrain(r.number, r.name.ifBlank { "Local ${r.number}" }, r.fromCode, from.name, r.toCode, to.name,
             r.departure, r.arrival, r.runningDays) })
 }
@@ -859,12 +1299,33 @@ fun LocalStationList(
     val lang = LocalStrings.current.langCode
     var nowMins by remember { mutableIntStateOf(currentDayMinutes()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMins = currentDayMinutes() } }
+    val runs by TrainPositions.runs.collectAsState()
+    val fix by CommuterLocation.fix.collectAsState()
+    val walks = if (countdown && day?.liveDay == true) {
+        val now = System.currentTimeMillis()
+        val st = mumbaiLocalStations.firstOrNull { it.code.equals(fromCode, true) }
+        walkTips(departures.filter { it.trainNumber != null && (it.scheduledAtMs ?: it.expectedAtMs) != null }.map { d ->
+            val b = d.delayMinutes ?: 0
+            Triple(d.trainNumber!!, Math.floorDiv((d.scheduledAtMs ?: d.expectedAtMs!!) - now, 60_000L).toInt(),
+                maxOf(0, minOf(b, runs[d.trainNumber]?.delay ?: b)))
+        }, if (fix != null && st != null) haversineKm(fix!!.first, fix!!.second, st.lat, st.lng) else null, lang)
+    } else emptyMap()
+    // Disruption rescue: many of the next trains badly late (as iOS).
+    val rescue = if (countdown && day?.liveDay == true) {
+        val now = System.currentTimeMillis()
+        disruption(departures.filter { it.trainNumber != null && (it.scheduledAtMs ?: it.expectedAtMs) != null }.map { d ->
+            val b = d.delayMinutes ?: 0
+            DisruptRow(Math.floorDiv((d.scheduledAtMs ?: d.expectedAtMs!!) - now, 60_000L).toInt(),
+                maxOf(0, minOf(b, runs[d.trainNumber!!]?.delay ?: b)), null, "")
+        }, "", lang)
+    } else null
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (departures.isEmpty()) Text(emptyText ?: tr("ml.no_trains"), fontSize = 13.sp, color = Zinc500, modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
         else if (day != null && departures.all { it.expectedAtMs != null })
             DayList(departures, { it.scheduledAtMs ?: it.expectedAtMs!! }, { it.trainNumber ?: "${it.departureMins}-${it.destinationCode}" }, day,
-                leavesMs = { maxOf(it.expectedAtMs!!, it.scheduledAtMs ?: 0L) }) { d ->
-                StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive, day.liveDay) }
+                leavesMs = { maxOf(it.expectedAtMs!!, it.scheduledAtMs ?: 0L) }, banner = rescue, bannerKey = "$fromCode|$fromName") { d ->
+                StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive, day.liveDay,
+                    walk = d.trainNumber?.let { walks[it] }) }
         else departures.forEach { d ->
             key(d.trainNumber ?: "${d.departureMins}-${d.destinationCode}") {
                 StationDepartureCard(d, ctx, fromCode, fromName, countdown, nowMins, lang, onTap, onTrackLive)
@@ -904,7 +1365,8 @@ internal val NowTrainBorder = Color(0xFFF2C14E)
  */
 @Composable
 private fun <T> DayList(items: List<T>, atMs: (T) -> Long, keyOf: (T) -> Any, day: DayView,
-                        leavesMs: (T) -> Long = atMs, card: @Composable (T) -> Unit) {
+                        leavesMs: (T) -> Long = atMs, banner: Disruption? = null, bannerKey: String = "",
+                        card: @Composable (T) -> Unit) {
     // [items] come in timetable order ([atMs], the time on the card); [leavesMs] is when it actually leaves
     // (later for a late train), which decides whether it has gone.
     val cut = day.anchorMs - 60_000
@@ -927,6 +1389,7 @@ private fun <T> DayList(items: List<T>, atMs: (T) -> Long, keyOf: (T) -> Any, da
     val shown = shownEarlier + later.take(limit)
     shown.forEachIndexed { i, it ->
         if (day.nowLine && i == shownEarlier.size && shownEarlier.isNotEmpty()) NowLine()
+        if (banner != null && day.nowLine && i == shownEarlier.size) RescueBanner(banner, bannerKey)
         if (day.hourHeaders) {
             val h = Instant.ofEpochMilli(atMs(it)).atZone(IST).hour
             if (h != lastHour) { HourHeader(h); lastHour = h }
@@ -991,7 +1454,7 @@ private fun NowLine() {
 @Composable
 private fun StationDepartureCard(
     d: MlDeparture, ctx: SpeedCtx, fromCode: String, fromName: String, countdown: Boolean, nowMins: Int, lang: String,
-    onTap: (MlDeparture) -> Unit, onTrackLive: ((MlDeparture) -> Unit)?, liveDay: Boolean = true
+    onTap: (MlDeparture) -> Unit, onTrackLive: ((MlDeparture) -> Unit)?, liveDay: Boolean = true, walk: WalkTip? = null
 ) {
     // Timetable rows (no train number): where the timetable puts the train.
     val near = remember(fromCode, d.destinationCode, d.departureMins, nowMins) {
@@ -1029,7 +1492,14 @@ private fun StationDepartureCard(
                          MumbaiLocalNetwork.find(StationNameL10n.display(d.destination)) ?: MumbaiLocalNetwork.find(d.destination)
                              ?: MumbaiLocalNetwork.find(d.destinationCode))
         },
-        onOpen = { onTap(d) }, onTrackLive = onTrackLive?.let { cb -> { cb(d) } },
+        onOpen = { onTap(d) }, onTrackLive = onTrackLive?.let { cb -> { cb(d) } }, walk = walk, showTrust = liveDay && ahead + maxOf(0, d.delayMinutes ?: 0) >= 0,
+        crowd = if (!liveDay || ahead + maxOf(0, d.delayMinutes ?: 0) < 0) null
+                else CrowdGuess.level(d.trainName ?: "", StationNameL10n.display(d.destination), d.departureMins % 1440),
+        share = if (!liveDay || d.trainNumber == null || ahead + maxOf(0, d.delayMinutes ?: 0) < -120) null else ShareTrip(time, line,
+            route = StationNameL10n.name(fromName, lang) + " → " + dest,
+            departsSchedMs = (d.scheduledAtMs ?: d.expectedAtMs)?.takeIf { ahead + maxOf(0, d.delayMinutes ?: 0) >= 0 },
+            voice = TrainVoice.Say(time, speedWord(d.speedAt(ctx), lang), speedWord(d.speedAt(ctx), "en"), dest,
+                StationNameL10n.display(d.destination), d.platformText ?: d.platform.takeIf { it > 0 }?.toString() ?: "", 0, 0)),
         favourite = d.trainNumber?.let { no -> { FavouriteTrain(no, d.trainName ?: "Local $no", fromCode, fromName, d.destinationCode, d.destination,
             // Saved as 24-hour "HH:mm" (the card shows 12-hour "4:16P", which read back as 4:16 AM).
             "%02d:%02d".format((d.departureMins / 60) % 24, d.departureMins % 60), "") } })

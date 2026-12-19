@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:background="@drawable/widget_bg">
+
+    <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#0E1F4B" android:textSize="13sp" android:textStyle="bold" android:maxLines="1"
+        android:ellipsize="end" android:text="Yatrain" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="6dp" android:gravity="bottom">
+        <TextView android:id="@+id/w_time1" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#0E1F4B" android:textSize="22sp" android:textStyle="bold" android:maxLines="1" />
+        <Chronometer android:id="@+id/w_count1" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:textColor="#475569" android:textSize="13sp" />
+    </LinearLayout>
+    <TextView android:id="@+id/w_detail1" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#475569" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+
+    <TextView android:id="@+id/w_row2" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:textColor="#0E1F4B" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/w_row3" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="2dp" android:textColor="#0E1F4B" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" />
+</LinearLayout>

@@ -101,6 +101,30 @@
             </intent-filter>
         </receiver>
 
+        <!-- Next train widget (home screen): the route's next trains, written by the app -->
+        <receiver
+            android:name=".services.local.NextTrainWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.yatrain.app.action.NEXT_TRAIN_ROLL" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_train_widget_info" />
+        </receiver>
+
+        <!-- Learns your routine: the usual-trip reminder (Monday–Saturday), re-armed after reboot/update -->
+        <receiver
+            android:name=".services.local.RoutineReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.yatrain.app.action.ROUTINE_FIRE" />
+            </intent-filter>
+        </receiver>
+
         <!-- Favourite trains: recurring alerts (fire, chain next occurrence, reschedule after reboot/update) -->
         <receiver
             android:name=".services.favourites.TrainAlertReceiver"

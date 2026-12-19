@@ -147,7 +147,7 @@ object LiveStationAlerts {
             val st = train.stations.firstOrNull { it.code.equals(code, true) } ?: return@applyLive null
             if (st.status == StationStatus.PASSED) return@applyLive null
             val at = LiveRun.predictedArrival(st) ?: return@applyLive null
-            at to maxOf(st.delayMinutes, train.delayMinutes)
+            Triple(at, maxOf(st.delayMinutes, train.delayMinutes), st.platform)
         }
     }
 

@@ -119,6 +119,12 @@ private fun BannerAdSlot(adUnitId: String) {
         AdView(context).apply {
             setAdSize(AdSize.BANNER)
             setAdUnitId(adUnitId)
+            if (BuildConfig.DEBUG) adListener = object : com.google.android.gms.ads.AdListener() {
+                override fun onAdLoaded() { android.util.Log.d("YatrainAds", "loaded") }
+                override fun onAdFailedToLoad(e: com.google.android.gms.ads.LoadAdError) {
+                    android.util.Log.d("YatrainAds", "failed ${e.code}: ${e.message}")
+                }
+            }
         }
     }
 
@@ -130,16 +136,15 @@ private fun BannerAdSlot(adUnitId: String) {
     Box(
         modifier          = Modifier
             .fillMaxWidth()
+            .height(50.dp)               // AdSize.BANNER is 320×50: a fixed slot, so the loaded ad is never 0 high
             .padding(horizontal = 18.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White),
+            // No clip here: clipping the AdView's WebView into a layer leaves it blank on some devices.
+            .background(Color.White, RoundedCornerShape(12.dp)),
         contentAlignment  = Alignment.Center
     ) {
         AndroidView(
             factory  = { adView },
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight()
+            modifier = Modifier.size(320.dp, 50.dp)
         )
     }
 }

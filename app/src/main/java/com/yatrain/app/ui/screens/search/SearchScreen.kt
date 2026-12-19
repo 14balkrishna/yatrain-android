@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -501,6 +502,16 @@ fun SearchScreen(
                 }
             }
 
+            // Google ad banner right under the search card (seen without scrolling), not at the end of the list.
+            if (mlFromSuggestions.isEmpty() && mlToSuggestions.isEmpty() && stationSuggestions.isEmpty() && trainNameSuggestions.isEmpty()) {
+                item {
+                    com.yatrain.app.ui.components.AdBannerCarousel(
+                        isPro    = isPro,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+            }
+
             if (error != null) {
                 item {
                     Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -566,12 +577,6 @@ fun SearchScreen(
                         )
                     }
                 }
-                item {
-                    com.yatrain.app.ui.components.AdBannerCarousel(
-                        isPro    = isPro,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
             } else if (selectedStation != null) {
                 item {
                     StationTrainsSection(
@@ -586,12 +591,6 @@ fun SearchScreen(
                         onClear = { viewModel.clearStationSelection() }
                     )
                 }
-                item {
-                    com.yatrain.app.ui.components.AdBannerCarousel(
-                        isPro    = isPro,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
             } else if (results.isNotEmpty()) {
                 items(results) { train ->
                     Box(Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
@@ -600,12 +599,6 @@ fun SearchScreen(
                             onTap = { keyboardController?.hide(); focusManager.clearFocus(); viewModel.onTrainCardTapped(train) }
                         )
                     }
-                }
-                item {
-                    com.yatrain.app.ui.components.AdBannerCarousel(
-                        isPro    = isPro,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
                 }
             } else if (query.length >= 3 && pnrResult == null && error == null
                        && stationSuggestions.isEmpty() && selectedStation == null) {
@@ -662,12 +655,6 @@ fun SearchScreen(
                             }
                         )
                     }
-                    item {
-                        com.yatrain.app.ui.components.AdBannerCarousel(
-                            isPro    = isPro,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
                 } else {
                     if (homeTab == HomeTab.TRAIN) item {
                         ExpressNowList(expressVm) { no ->
@@ -711,12 +698,6 @@ fun SearchScreen(
                                 modifier  = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
                             )
                         }
-                    }
-                    item {
-                        com.yatrain.app.ui.components.AdBannerCarousel(
-                            isPro    = isPro,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
                     }
                 }
             }
@@ -1009,8 +990,9 @@ fun TabbedSearchCard(
                         ghost    = true
                     )
                 }
-                // ── Use current location chip ─────────────────────────────────
+                // ── Use current location chip (and the usual trip) ────────────
                 Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50.dp))
@@ -1036,6 +1018,7 @@ fun TabbedSearchCard(
                         fontWeight = FontWeight.SemiBold,
                         color      = AppNavy
                     )
+                }
                 }
             } else if (homeTab == HomeTab.TRAIN) {
                 // ── TRAIN tab: From / swap / To ──────────────────────────────
@@ -1739,7 +1722,8 @@ private fun MumbaiLocalDepartureSection(
             }
             if (mineSel) {
                 // My Trains: every saved train, from any station and on any line (not just this board's).
-                MyTrainsList(favs, onTrackLive = onTrackLive, onOpen = { row: LocalTrainRow, from: MlStation, to: MlStation ->
+                MyTrainsList(favs, near = fromStation.takeIf { vm.fromIsAuto }, onUseTrip = { f, t -> vm.useTrip(f, t) },
+                    onTrackLive = onTrackLive, onOpen = { row: LocalTrainRow, from: MlStation, to: MlStation ->
                     val depMins = row.departure.replace(".", ":").split(":").let { p ->
                         ((p.getOrNull(0)?.toIntOrNull() ?: 0) % 24) * 60 + (p.getOrNull(1)?.take(2)?.toIntOrNull() ?: 0) }
                     val dur = row.durationMin ?: travelTimeBetween(from.code, to.code, from.line) ?: networkRideMins(from.code, to.code) ?: 0
